@@ -1,0 +1,354 @@
+//! The pages of a whole book, in order.
+//!
+//! Pages come in pairs: `2 * spread` is on the left and `2 * spread + 1` on the right. The
+//! closed book is spread −1.
+
+use std::{cell::RefCell, collections::HashMap, ops::Range, sync::Arc};
+
+use bookmark_core::{
+    Library,
+    id::{BookId, ChapterId, ImageId},
+};
+use bookmark_typeset::{Block, Entry, Images, Opening, Page, PageStyle, RgbaImage, Typesetter};
+
+/// The spread of a closed book.
+pub const CLOSED: i32 = -1;
+/// Pictures are kept at most this large, enough for a full page on a dense screen.
+const MAX_PICTURE: u32 = 1600;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    /// The inside of the cover.
+    Endpaper,
+    Title,
+    Contents,
+    Message,
+    Chapter(usize),
+    Blank,
+}
+
+#[derive(Debug, Clone)]
+pub struct Face {
+    pub kind: Kind,
+    pub page: Option<Arc<Page>>,
+    pub folio: Option<String>,
+}
+
+impl Face {
+    fn new(kind: Kind, page: Page) -> Self {
+        Self { kind, page: Some(Arc::new(page)), folio: None }
+    }
+
+    fn empty(kind: Kind) -> Self {
+        Self { kind, page: None, folio: None }
+    }
+
+    /// Whether both would be drawn the same.
+    pub fn is_same(&self, other: &Self) -> bool {
+        self.folio == other.folio
+            && (self.kind == Kind::Endpaper) == (other.kind == Kind::Endpaper)
+            && match (&self.page, &other.page) {
+                (Some(a), Some(b)) => Arc::ptr_eq(a, b) || a.is_same(b),
+                (None, None) => true,
+                _ => false,
+            }
+    }
+}
+
+#[derive(Debug)]
+pub struct ChapterLayout {
+    pub id: ChapterId,
+    pub source: Arc<str>,
+    pub blocks: Vec<Block>,
+    pages: Vec<Arc<Page>>,
+}
+
+/// What a book is made of.
+pub struct Manuscript {
+    pub title: String,
+    pub author: String,
+    pub genre: String,
+    pub chapters: Vec<ManuscriptChapter>,
+    /// Shown in place of chapters while there are none.
+    pub invitation: String,
+    pub contents_heading: String,
+}
+
+pub struct ManuscriptChapter {
+    pub id: ChapterId,
+    /// "Chapter 1", in the language of the book.
+    pub label: String,
+    pub title: String,
+    pub content: Arc<str>,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct BookLayout {
+    pub faces: Vec<Face>,
+    pub chapters: Vec<Arc<ChapterLayout>>,
+    /// Page on which each chapter starts.
+    starts: Vec<usize>,
+    pub style: PageStyle,
+}
+
+impl BookLayout {
+    /// Number of the last spread.
+    pub fn last_spread(&self) -> i32 {
+        self.faces.len().div_ceil(2) as i32 - 1
+    }
+
+    pub fn clamp(&self, spread: i32) -> i32 {
+        spread.clamp(CLOSED, self.last_spread().max(CLOSED))
+    }
+
+    pub fn first_page(&self, chapter: usize) -> Option<usize> {
+        self.starts.get(chapter).copied()
+    }
+
+    pub fn last_page(&self, chapter: usize) -> Option<usize> {
+        Some(self.first_page(chapter)? + self.chapters.get(chapter)?.pages.len() - 1)
+    }
+
+    /// The chapter being read when `spread` is open: the last one that starts on it or
+    /// before it.
+    pub fn chapter_at(&self, spread: i32) -> Option<usize> {
+        let right = usize::try_from(spread).ok()? * 2 + 1;
+        self.starts.iter().rposition(|start| *start <= right)
+    }
+
+    pub fn index_of(&self, chapter: &ChapterId) -> Option<usize> {
+        self.chapters.iter().position(|layout| &layout.id == chapter)
+    }
+}
+
+pub fn spread_of(page: usize) -> i32 {
+    (page / 2) as i32
+}
+
+/// Lays out one book, again and again as it changes. Keeps chapters that did not change.
+pub struct Composer {
+    pictures: Pictures,
+    chapters: HashMap<ChapterId, (String, Arc<ChapterLayout>)>,
+    style: PageStyle,
+}
+
+impl Composer {
+    pub fn new(library: Arc<Library>, book: BookId) -> Self {
+        Self {
+            pictures: Pictures { library, book, loaded: RefCell::default() },
+            chapters: HashMap::new(),
+            style: PageStyle::default(),
+        }
+    }
+
+    pub fn images(&self) -> &dyn Images {
+        &self.pictures
+    }
+
+    pub fn compose(
+        &mut self,
+        typesetter: &mut Typesetter,
+        book: &Manuscript,
+        style: &PageStyle,
+    ) -> BookLayout {
+        if self.style != *style {
+            self.chapters.clear();
+            self.style = style.clone();
+        }
+        let mut faces = vec![
+            Face::empty(Kind::Endpaper),
+            Face::new(
+                Kind::Title,
+                typesetter.title_page(style, &book.title, &book.author, &book.genre),
+            ),
+        ];
+        let mut chapters = Vec::with_capacity(book.chapters.len());
+        let mut kept = HashMap::with_capacity(book.chapters.len());
+        for chapter in &book.chapters {
+            let heading = format!("{}\n{}", chapter.label, chapter.title);
+            let layout = match self.chapters.remove(&chapter.id) {
+                Some((before, layout)) if before == heading && layout.source == chapter.content => {
+                    layout
+                }
+                _ => {
+                    let opening = Opening { label: &chapter.label, title: &chapter.title };
+                    let (blocks, pages) =
+                        typesetter.chapter(style, &opening, &chapter.content, &self.pictures);
+                    Arc::new(ChapterLayout {
+                        id: chapter.id.clone(),
+                        source: chapter.content.clone(),
+                        blocks,
+                        pages: pages.into_iter().map(Arc::new).collect(),
+                    })
+                }
+            };
+            kept.insert(chapter.id.clone(), (heading, layout.clone()));
+            chapters.push(layout);
+        }
+        self.chapters = kept;
+
+        if chapters.is_empty() {
+            let page = typesetter.message_page(style, &book.invitation);
+            faces.push(Face::new(Kind::Message, page));
+        } else {
+            // Folios count from the first page of the first chapter.
+            let mut folio = 1;
+            let mut entries = Vec::with_capacity(chapters.len());
+            for (chapter, layout) in book.chapters.iter().zip(&chapters) {
+                entries.push(Entry { title: chapter.title.clone(), page: folio.to_string() });
+                folio += layout.pages.len();
+            }
+            let contents = typesetter.contents(style, &book.contents_heading, &entries);
+            faces.extend(contents.into_iter().map(|page| Face::new(Kind::Contents, page)));
+        }
+        let mut starts = Vec::with_capacity(chapters.len());
+        let mut folio = 1;
+        for (index, layout) in chapters.iter().enumerate() {
+            starts.push(faces.len());
+            for page in &layout.pages {
+                faces.push(Face {
+                    kind: Kind::Chapter(index),
+                    page: Some(page.clone()),
+                    folio: Some(folio.to_string()),
+                });
+                folio += 1;
+            }
+        }
+        if !faces.len().is_multiple_of(2) {
+            faces.push(Face::empty(Kind::Blank));
+        }
+        BookLayout { faces, chapters, starts, style: style.clone() }
+    }
+}
+
+struct Pictures {
+    library: Arc<Library>,
+    book: BookId,
+    loaded: RefCell<HashMap<String, Option<Arc<RgbaImage>>>>,
+}
+
+impl Images for Pictures {
+    fn get(&self, id: &str) -> Option<Arc<RgbaImage>> {
+        self.loaded
+            .borrow_mut()
+            .entry(id.to_owned())
+            .or_insert_with(|| {
+                let id: ImageId = id.parse().ok()?;
+                let (_, bytes) = self.library.image(&self.book, &id).ok()?;
+                let image = image::load_from_memory(&bytes)
+                    .inspect_err(|error| tracing::warn!(%error, "a picture could not be read"))
+                    .ok()?;
+                let image = if image.width().max(image.height()) > MAX_PICTURE {
+                    image.thumbnail(MAX_PICTURE, MAX_PICTURE)
+                } else {
+                    image
+                };
+                Some(Arc::new(image.to_rgba8()))
+            })
+            .clone()
+    }
+}
+
+/// Replaces a range of a chapter with what the author typed. An empty text removes the
+/// paragraph, and one typed after the end becomes a new paragraph.
+pub fn splice(source: &str, range: &Range<usize>, text: &str) -> String {
+    let text = text.trim();
+    let before = source[..range.start].trim_end();
+    let after = source[range.end..].trim_start();
+    [before, text, after]
+        .into_iter()
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>()
+        .join("\n\n")
+}
+
+#[cfg(test)]
+mod tests {
+    use bookmark_core::book::BookDetails;
+    use bookmark_storage::FileBookStore;
+
+    use super::*;
+
+    fn composer() -> (tempfile::TempDir, Composer) {
+        let folder = tempfile::tempdir().unwrap();
+        let store = FileBookStore::new(folder.path()).unwrap();
+        let library = Arc::new(Library::new(Arc::new(store)));
+        let details = BookDetails { title: "Salt".into(), ..Default::default() };
+        let book = library.create_book(details).unwrap();
+        (folder, Composer::new(library, book.id))
+    }
+
+    fn manuscript(chapters: &[&str]) -> Manuscript {
+        Manuscript {
+            title: "Salt".into(),
+            author: "Ada".into(),
+            genre: String::new(),
+            chapters: chapters
+                .iter()
+                .enumerate()
+                .map(|(index, content)| ManuscriptChapter {
+                    id: ChapterId::new(),
+                    label: format!("Chapter {}", index + 1),
+                    title: "Tide".into(),
+                    content: (*content).into(),
+                })
+                .collect(),
+            invitation: "It starts here.".into(),
+            contents_heading: "Contents".into(),
+        }
+    }
+
+    #[test]
+    fn a_new_book_has_a_title_page_and_an_invitation() {
+        let (_folder, mut composer) = composer();
+        let layout =
+            composer.compose(&mut Typesetter::new(), &manuscript(&[]), &PageStyle::default());
+        let kinds: Vec<_> = layout.faces.iter().map(|face| face.kind).collect();
+        assert_eq!(kinds, [Kind::Endpaper, Kind::Title, Kind::Message, Kind::Blank]);
+        assert_eq!((layout.last_spread(), layout.chapter_at(1)), (1, None));
+        assert_eq!((layout.clamp(-5), layout.clamp(9)), (CLOSED, 1));
+    }
+
+    #[test]
+    fn chapters_follow_each_other_and_can_be_found() {
+        let (_folder, mut composer) = composer();
+        let long = "The sea was grey and the lamp was out. ".repeat(160);
+        let book = manuscript(&[&long, "Short."]);
+        let layout = composer.compose(&mut Typesetter::new(), &book, &PageStyle::default());
+        assert!(layout.faces.len().is_multiple_of(2));
+        assert_eq!(layout.first_page(0), Some(3));
+        let second = layout.first_page(1).unwrap();
+        assert_eq!(layout.last_page(0), Some(second - 1));
+        assert_eq!(layout.faces[3].folio.as_deref(), Some("1"));
+        assert_eq!(layout.chapter_at(CLOSED), None);
+        assert_eq!(layout.chapter_at(spread_of(3)), Some(0));
+        assert_eq!(layout.chapter_at(layout.last_spread()), Some(1));
+        assert_eq!(layout.index_of(&book.chapters[1].id), Some(1));
+    }
+
+    #[test]
+    fn untouched_chapters_are_not_laid_out_again() {
+        let (_folder, mut composer) = composer();
+        let mut typesetter = Typesetter::new();
+        let mut book = manuscript(&["One.", "Two."]);
+        let before = composer.compose(&mut typesetter, &book, &PageStyle::default());
+        book.chapters[1].content = "Two, and more.".into();
+        let after = composer.compose(&mut typesetter, &book, &PageStyle::default());
+        assert!(Arc::ptr_eq(&before.chapters[0], &after.chapters[0]));
+        assert!(!Arc::ptr_eq(&before.chapters[1], &after.chapters[1]));
+        assert!(before.faces[3].is_same(&after.faces[3]));
+        assert!(!before.faces[4].is_same(&after.faces[4]));
+    }
+
+    #[test]
+    fn paragraphs_are_replaced_removed_and_added() {
+        let source = "One.\n\nTwo.\n\nThree.";
+        assert_eq!(splice(source, &(6..10), "Deux."), "One.\n\nDeux.\n\nThree.");
+        assert_eq!(splice(source, &(6..10), "  "), "One.\n\nThree.");
+        assert_eq!(
+            splice(source, &(source.len()..source.len()), "Four."),
+            format!("{source}\n\nFour.")
+        );
+        assert_eq!(splice("", &(0..0), "First."), "First.");
+    }
+}

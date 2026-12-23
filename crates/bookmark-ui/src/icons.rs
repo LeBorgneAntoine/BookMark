@@ -1,0 +1,80 @@
+use std::borrow::Cow;
+
+use gpui::{AssetSource, Result, SharedString};
+use gpui_kit_assets::{Assets as ComponentIcons, icon_assets};
+
+icon_assets!(
+    AppIcons,
+    [
+        ArrowDown,
+        ArrowUp,
+        Bookmark,
+        Book,
+        BookOpen,
+        BookOpenText,
+        BookPlus,
+        Box,
+        Brain,
+        CalendarDays,
+        Check,
+        ChevronDown,
+        ChevronLeft,
+        ChevronRight,
+        ChevronUp,
+        CircleStop,
+        Download,
+        Ellipsis,
+        ExternalLink,
+        Eye,
+        EyeOff,
+        Feather,
+        FolderOpen,
+        Globe,
+        Heart,
+        Image,
+        Key,
+        Library,
+        ListOrdered,
+        MapPin,
+        MessagesSquare,
+        Palette,
+        PanelLeft,
+        PanelRight,
+        Pencil,
+        PencilLine,
+        Pin,
+        PinOff,
+        Plus,
+        RefreshCw,
+        Scroll,
+        Search,
+        Settings,
+        Sparkles,
+        SquarePen,
+        StickyNote,
+        Trash,
+        Type,
+        Undo2,
+        User,
+        WandSparkles,
+        X
+    ]
+);
+
+/// Icons of the application, then those the component library needs.
+pub struct Icons;
+
+impl AssetSource for Icons {
+    fn load(&self, path: &str) -> Result<Option<Cow<'static, [u8]>>> {
+        match AppIcons.load(path)? {
+            Some(icon) => Ok(Some(icon)),
+            None => ComponentIcons.load(path),
+        }
+    }
+
+    fn list(&self, path: &str) -> Result<Vec<SharedString>> {
+        let mut icons = AppIcons.list(path)?;
+        icons.extend(ComponentIcons.list(path)?);
+        Ok(icons)
+    }
+}

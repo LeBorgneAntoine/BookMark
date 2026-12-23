@@ -1,0 +1,194 @@
+//! Whole pages. Set `BOOKMARK_WRITE_PAGES=<folder>` to look at what is drawn.
+
+#![allow(clippy::unwrap_used)]
+
+use std::{path::PathBuf, sync::Arc};
+
+use bookmark_typeset::{
+    BlockKind, Color, Cover, Entry, Images, NoImages, Opening, PAGE_WIDTH, Page, PageLook,
+    PageStyle, RgbaImage, Side, Typesetter,
+};
+
+const LOOK: PageLook = PageLook { paper: Color(247, 242, 231), ink: Color(43, 38, 34) };
+
+const FRENCH: &str = "La lampe s’éteignit au moment où Mara posait la main sur la rampe. Elle compta les marches, comme son père le lui avait appris : cent quarante-deux, et la dernière plus haute que les autres. Dehors, la mer s’était tue.\n\n« Tom ? »\n\nPersonne ne répondit. *Il est parti*, pensa-t-elle, **sans même refermer la porte**. L’extraordinaire obstination de son frère l’accompagnait depuis l’enfance, incompréhensible et familière comme le bruit du vent dans les haubans.\n\n***\n\nLe lendemain, le bateau n’était plus là.";
+
+fn prose() -> String {
+    [FRENCH; 6].join("\n\n")
+}
+
+fn opening() -> Opening<'static> {
+    Opening { label: "Chapitre 1", title: "La lampe" }
+}
+
+fn french() -> PageStyle {
+    PageStyle { hyphenate: Some("fr".into()), ..Default::default() }
+}
+
+struct Picture;
+
+impl Images for Picture {
+    fn get(&self, _: &str) -> Option<Arc<RgbaImage>> {
+        Some(Arc::new(RgbaImage::from_fn(600, 400, |x, y| {
+            image::Rgba([(x / 3) as u8, (y / 2) as u8, 120, 255])
+        })))
+    }
+}
+
+fn write(name: &str, image: &RgbaImage) {
+    if let Some(folder) = std::env::var_os("BOOKMARK_WRITE_PAGES") {
+        image.save(PathBuf::from(folder).join(format!("{name}.png"))).unwrap();
+    }
+}
+
+fn is_blank(image: &RgbaImage) -> bool {
+    image.pixels().all(|pixel| pixel == image.get_pixel(0, 0))
+}
+
+#[test]
+fn every_word_is_printed_once_and_inside_the_text_area() {
+    let mut typesetter = Typesetter::new();
+    let source = prose();
+    let style = french();
+    let (blocks, pages) = typesetter.chapter(&style, &opening(), &source, &NoImages);
+    assert!(pages.len() >= 3, "{} pages", pages.len());
+    let area = style.text_area(Side::Left);
+    let mut seen = vec![false; source.len()];
+    for page in &pages {
+        for rect in page.areas(&(0..source.len())) {
+            // A drop cap may hang slightly in the margin.
+            assert!(
+                rect.x >= -style.font_size * 0.5 && rect.x + rect.width <= area.width + 1.0,
+                "{rect:?}"
+            );
+            assert!(rect.y >= 0.0 && rect.y + rect.height <= area.height + 0.5, "{rect:?}");
+        }
+        for (at, _) in source.char_indices() {
+            let covered = !page.areas(&(at..at + 1)).is_empty();
+            assert!(!(covered && seen[at]), "position {at} is on two pages");
+            seen[at] |= covered;
+        }
+    }
+    for block in blocks.iter().filter(|b| matches!(b.kind, BlockKind::Paragraph(_))) {
+        for (at, c) in source[block.source.clone()].char_indices() {
+            let at = block.source.start + at;
+            assert!(seen[at] || c == '*' || c.is_whitespace(), "missing {c:?} at {at}");
+        }
+    }
+}
+
+#[test]
+fn points_and_positions_correspond() {
+    let mut typesetter = Typesetter::new();
+    let source = prose();
+    let (blocks, pages) = typesetter.chapter(&french(), &opening(), &source, &NoImages);
+    let at = source.find("haubans").unwrap();
+    let area = pages.iter().find_map(|page| Some((page, *page.areas(&(at..at + 7)).first()?)));
+    let (page, rect) = area.unwrap();
+    let middle = rect.y + rect.height / 2.0;
+    assert_eq!(page.position_at(rect.x + 0.5, middle), Some(at));
+    let block = page.block_at(middle).unwrap();
+    assert!(source[blocks[block].source.clone()].contains("haubans"));
+    let whole = page.block_area(block).unwrap();
+    assert!(whole.y <= rect.y && whole.y + whole.height >= rect.y + rect.height);
+}
+
+#[test]
+fn layout_does_not_depend_on_the_cache() {
+    let source = prose();
+    let mut warm = Typesetter::new();
+    warm.chapter(&french(), &opening(), FRENCH, &NoImages);
+    let count = |pages: &[Page]| {
+        pages.iter().map(|p| p.areas(&(0..source.len())).len()).collect::<Vec<_>>()
+    };
+    let (_, with_cache) = warm.chapter(&french(), &opening(), &source, &NoImages);
+    let (_, without) = Typesetter::new().chapter(&french(), &opening(), &source, &NoImages);
+    assert_eq!(count(&with_cache), count(&without));
+}
+
+#[test]
+fn writing_at_the_end_leaves_earlier_pages_untouched() {
+    let mut typesetter = Typesetter::new();
+    let source = prose();
+    let (_, before) = typesetter.chapter(&french(), &opening(), &source, &NoImages);
+    let longer = format!("{source} Et la mer revint.");
+    let (_, after) = typesetter.chapter(&french(), &opening(), &longer, &NoImages);
+    let last = before.len() - 1;
+    assert!(before[..last].iter().zip(&after).all(|(a, b)| a.is_same(b)));
+    assert!(!before[last].is_same(&after[last]));
+}
+
+#[test]
+fn long_words_and_other_scripts_do_not_overflow() {
+    let mut typesetter = Typesetter::new();
+    let source = format!(
+        "{}\n\n{}\n\nEnd 🕯️.",
+        "a".repeat(400),
+        "灯台の守り人は静かに階段を上った。".repeat(12)
+    );
+    let style = PageStyle::default();
+    let (_, pages) = typesetter.chapter(&style, &opening(), &source, &NoImages);
+    let width = style.text_area(Side::Left).width;
+    for rect in pages.iter().flat_map(|page| page.areas(&(0..source.len()))) {
+        assert!(rect.width <= width + 1.0, "{rect:?}");
+    }
+}
+
+#[test]
+fn an_empty_chapter_still_has_its_opening() {
+    let (blocks, pages) =
+        Typesetter::new().chapter(&PageStyle::default(), &opening(), "", &NoImages);
+    assert!(blocks.is_empty());
+    assert_eq!(pages.len(), 1);
+}
+
+#[test]
+fn draws_pages() {
+    let mut typesetter = Typesetter::new();
+    let source = format!(
+        "{FRENCH}\n\n![La lampe, avant la nuit](image:x)\n\n## Plus tard\n\n> Une lettre, sans date.\n\n{}",
+        prose()
+    );
+    let style = french();
+    let (_, pages) = typesetter.chapter(&style, &opening(), &source, &Picture);
+    for (index, page) in pages.iter().take(4).enumerate() {
+        let side = if index % 2 == 0 { Side::Right } else { Side::Left };
+        let folio = (index + 1).to_string();
+        let image = typesetter.render(page, &style, LOOK, side, Some(&folio), 1.5, &Picture);
+        assert_eq!(image.width(), (PAGE_WIDTH * 1.5) as u32);
+        assert!(!is_blank(&image));
+        write(&format!("page-{index}"), &image);
+    }
+    let title = typesetter.title_page(&style, "La gardienne du phare", "Ada Morel", "Roman");
+    write("title", &typesetter.render(&title, &style, LOOK, Side::Right, None, 1.5, &NoImages));
+    let entries: Vec<_> = (1..12)
+        .map(|n| Entry {
+            title: format!("{n}. Un chapitre au titre assez long pour devoir se poursuivre"),
+            page: (n * 9).to_string(),
+        })
+        .collect();
+    let contents = typesetter.contents(&style, "Table des matières", &entries);
+    let area = contents[0].entry_at(200.0);
+    assert!(area.is_some());
+    write(
+        "contents",
+        &typesetter.render(&contents[0], &style, LOOK, Side::Left, None, 1.5, &NoImages),
+    );
+}
+
+#[test]
+fn draws_covers() {
+    let mut typesetter = Typesetter::new();
+    let picture = Picture.get("").unwrap();
+    for (name, title, palette, picture) in [
+        ("cover-cloth", "La gardienne du phare", 0, None),
+        ("cover-short", "Dune", 1, None),
+        ("cover-light", "Une très longue histoire de marins et de tempêtes oubliées", 7, None),
+        ("cover-picture", "La lampe", 0, Some(&*picture)),
+    ] {
+        let cover = Cover { title, author: "Ada Morel", palette, picture };
+        let image = typesetter.cover(&cover, 1.0);
+        assert!(!is_blank(&image));
+        write(name, &image);
+    }
+}

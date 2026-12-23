@@ -1,0 +1,58 @@
+# BookMark
+
+Create your own books, with AI as the writer and you as the builder.
+
+![A book open in BookMark, with its story memory on the right](docs/images/book.png)
+
+You describe the story. The AI plans it, writes it chapter by chapter into a book you can leaf through, remembers your characters and places, and draws the illustrations and the cover. BookMark is a native Windows application, written in Rust with [GPUI](https://www.gpui.rs).
+
+## Install
+
+Download the latest `BookMark_…-setup.exe` from the [releases](https://github.com/LeBorgneAntoine/BookMark/releases/latest) and run it. It needs Windows 10 or later and no administrator rights.
+
+The installer has no Windows code-signing certificate, so SmartScreen may show "Windows protected your PC". Choose **More info**, then **Run anyway**.
+
+BookMark tells you when a new version exists and installs it when you agree. Updates are signed, and the signature is checked before anything runs.
+
+## Start
+
+1. Get a key from [OpenRouter](https://openrouter.ai/keys) and paste it in **Settings › Artificial intelligence**. OpenRouter charges you for what you use, and BookMark shows the cost of each request.
+2. Choose a writer and an illustrator among OpenRouter's models.
+3. Create a book and tell the AI what story you want.
+
+## What it does
+
+- **A real book.** Two pages that curl under the mouse, justified and hyphenated text, drop caps, a table of contents.
+- **Writing you direct.** Select a passage to rewrite, expand, shorten or illustrate it. Double-click a paragraph to edit it yourself, or open the whole chapter as a manuscript. Everything the AI changes can be undone.
+- **Story memory.** Characters, places, relationships, events, objects, rules of the world and notes. The AI reads it before it writes, and adds to it.
+- **Skills.** Instructions that teach the AI how to plan, write, revise, illustrate or check continuity. Add your own as Markdown files: see [Writing skills](docs/SKILLS.md).
+- **Your look.** Three themes, accents, six typefaces, page colours, margins, text size, page-turn effects.
+- **English and French**, and each book has its own language.
+
+![A page turning](docs/images/turning.png)
+
+## Your data
+
+Books are plain JSON and Markdown files in `Documents\BookMark`. They stay on your computer, except for what a request to the AI needs, which goes to OpenRouter and to the model you chose. The key is kept in the Windows credential manager. There is no telemetry.
+
+## Keyboard
+
+| Key | Action |
+| --- | --- |
+| `←` `→`, `Page Up` `Page Down`, `Space` | Turn the page |
+| `Home` `End` | First or last page |
+| `Enter`, `Shift+Enter` | Send the message, new line |
+| `Ctrl+,` | Settings |
+| `Ctrl+Q` | Quit |
+
+## Build it
+
+You need [Rust](https://rustup.rs) and the Visual Studio C++ build tools.
+
+```powershell
+cargo run -p bookmark-app
+```
+
+[Architecture](docs/ARCHITECTURE.md) explains how the code is organised and where to add things, [Contributing](CONTRIBUTING.md) how to work on it, and [Releasing](docs/RELEASING.md) how a version is published.
+
+The typefaces in `assets/fonts` are under the SIL Open Font License; their licences are next to them.

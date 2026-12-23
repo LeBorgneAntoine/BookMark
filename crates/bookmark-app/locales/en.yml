@@ -1,0 +1,327 @@
+_version: 1
+common:
+  add: Add
+  back: Back
+  cancel: Cancel
+  close: Close
+  create: Create
+  delete: Delete
+  more: More
+  retry: Try again
+  save: Save
+window:
+  minimize: Minimize
+  maximize: Maximize
+  restore: Restore
+  close: Close
+shell:
+  library: My books
+  update: Update available
+  updating: "Downloading the update… %{percent} %"
+library:
+  title: My books
+  search: Search
+  new_book: New book
+  empty: Your shelf is waiting for its first book
+  empty_hint: "Give it a title and an idea. The AI writes, you decide: characters, places, chapters and every twist."
+  nothing_found: No book matches this search.
+  no_chapter: No chapter yet
+  one_chapter: "1 chapter · %{words} words"
+  chapters: "%{count} chapters · %{words} words"
+  delete_title: "Delete “%{title}”?"
+  delete_text: "The book leaves your library. Its files are kept in the “.trash” folder next to your books."
+  deleted: The book was moved to the trash folder.
+form:
+  title: Title
+  title_hint: The title of your book
+  author: Author
+  author_hint: Your name or pen name
+  genre: Genre
+  genre_hint: Fantasy, crime, romance…
+  language: Written in
+  synopsis: Synopsis
+  synopsis_hint: What is the story about? The AI always keeps it in mind.
+  style: Writing style
+  style_hint: "First person, past tense, short sentences, dark humour…"
+  binding: Binding
+  binding_number: "Binding %{number}"
+  binding_under_picture: The cover picture hides the binding on the front.
+  edit_book: Book details
+  new_chapter: New chapter
+  edit_chapter: Chapter details
+  chapter_title_hint: The title of the chapter
+  chapter_summary: What happens in it
+  chapter_summary_hint: A few sentences are enough. The AI follows them when it writes the chapter.
+contents:
+  title: Chapters
+  empty: No chapter yet
+  empty_hint: Add one, or ask the AI to plan the whole story.
+  words: "%{count} words"
+  total: "%{count} words in total"
+  edit: Title and summary
+  up: Move up
+  down: Move down
+  delete_title: "Delete the chapter “%{title}”?"
+  delete_text: Its text leaves the book.
+  deleted: The chapter was deleted.
+context:
+  title: Story memory
+  add: Add to memory
+  empty: Nothing to remember yet
+  empty_hint: "Characters, places, relationships: what you add here is known to the AI whenever it writes. It adds to it as well."
+  name: Name
+  name_hint: "Ada Lefèvre, the lighthouse, the oath…"
+  summary: In one line
+  summary_hint: Always given to the AI
+  details: Details
+  details_hint: "Appearance, past, secrets, way of speaking… The AI reads them when it needs to."
+  related: Linked to
+  pinned: Always in mind
+  pinned_hint: The AI receives every detail each time, instead of the line only.
+  delete_title: "Forget “%{name}”?"
+  delete_text: The AI will no longer know about it.
+  kinds:
+    character:
+      one: Character
+      many: Characters
+    place:
+      one: Place
+      many: Places
+    relationship:
+      one: Relationship
+      many: Relationships
+    event:
+      one: Event
+      many: Events
+    object:
+      one: Object
+      many: Objects
+    lore:
+      one: Lore
+      many: Lore
+    note:
+      one: Note
+      many: Notes
+book:
+  menu: Book and cover
+  manuscript: Edit the whole chapter
+  edit_paragraph: Edit the paragraph
+  write_here: Write here, or let the AI do it from the prompt below.
+  rewrite: Rewrite
+  expand: Expand
+  shorten: Shorten
+  illustrate: Illustrate
+  ask: Ask
+cover:
+  generate: Create a cover with AI
+  import: Choose a picture…
+  choose: Choose
+  remove: Remove the picture
+page:
+  chapter: "Chapter %{number}"
+  contents: Contents
+  invitation: "This book has no words yet.\n\nTell the AI below what story you have in mind, or add your first chapter."
+prompt:
+  label: Tell the AI what to write
+  placeholder: Tell the story you want… the AI writes it
+  about: "About: “%{text}”"
+  clear_selection: Forget the selection
+  automatic: Automatic
+  skill: Skill to use
+  model: Change the model
+  send: Send
+  stop: Stop
+  rewrite: Rewrite this passage. Keep its meaning and its place in the story.
+  expand: "Expand this passage: more senses, more detail, same events."
+  shorten: Shorten this passage and keep what matters.
+  illustrate: Illustrate this passage.
+  cover: Create a cover for this book.
+talk:
+  title: Conversation
+  empty: "Nothing yet. Try “Plan a story in ten chapters” or “Write the first chapter”."
+  thinking: Thinking…
+  writing: "%{tool} · %{count} words"
+  cost: "%{amount} spent"
+  undo: Undo these changes
+  undone: The book is back as it was before.
+  clear: Clear the conversation
+  clear_title: Clear the conversation?
+  clear_text: The AI forgets what was said. Your book and the story memory do not change.
+  step_limit: "The AI stopped after its largest number of steps. Ask it to continue, or raise the limit in the settings."
+  open_settings: Open settings
+settings:
+  title: Settings
+  general: General
+  appearance: Appearance
+  reading: Book and reading
+  ai: Artificial intelligence
+  skills: Skills
+  about: Updates and about
+general:
+  interface: Interface
+  system: System
+  language: Language
+  language_hint: Each book has its own language, chosen in its details.
+  author: Author
+  author_name: Author name
+  author_name_hint: Printed on the cover of new books.
+appearance:
+  colors: Colours
+  theme: Theme
+  graphite: Graphite
+  midnight: Midnight
+  light: Light
+  system: System
+  accent: Accent
+  neutral: Neutral
+  blue: Blue
+  green: Green
+  amber: Amber
+  rose: Rose
+  violet: Violet
+  comfort: Comfort
+  scale: Interface size
+  reduce_motion: Reduce animations
+  reduce_motion_hint: Pages and panels change at once.
+reading:
+  text: Text
+  font: Font
+  size: Text size
+  line_height: Line spacing
+  less: "Lower: %{name}"
+  more: "Raise: %{name}"
+  paragraphs: Paragraphs
+  indented: Indented
+  spaced: Spaced
+  justify: Justify the text
+  hyphenate: Hyphenate words
+  drop_caps: Large first letter in chapters
+  page: Page
+  paper: Paper
+  ivory: Ivory
+  white: White
+  sepia: Sepia
+  slate: Slate
+  margins: Margins
+  narrow: Narrow
+  normal: Normal
+  wide: Wide
+  turning: Turning pages
+  effect: Effect
+  curl: Curl
+  flat: Stiff
+  instant: None
+  speed: Speed
+  slow: Slow
+  fast: Fast
+  follow: Follow the writing
+  follow_hint: Turns the pages while the AI writes.
+  sample_title: The Lamp Room
+  sample: "The keeper climbed the last steps slowly, one hand on the cold rail. Below him the sea had gone quiet, the way it does before it changes its mind.\n\nHe had lit this lamp every evening for thirty-one years. Tonight, for the first time, someone had lit it before him.\n\n“You are late,” said a voice behind the glass.\n\nHe did not turn round. There are voices one recognises without having ever heard them, and this one had been waiting for him since the winter of the wreck."
+ai:
+  account: OpenRouter account
+  key: API key
+  key_hint: Kept in the Windows credential manager and only ever sent to OpenRouter.
+  get_key: Get a key
+  key_saved: The key works and was saved.
+  forget_key: Forget the key
+  checking: Checking the key…
+  no_key: "No key yet. The AI cannot write without one."
+  key_used: "The key works. %{used} spent so far."
+  key_left: "The key works. %{used} spent so far, %{left} left."
+  models: Models
+  text_model: Writer
+  image_model: Illustrator
+  loading_models: Loading the list of models…
+  no_models: The list of models could not be loaded.
+  unknown_model: This model is not in OpenRouter’s list any more.
+  price: "%{input} per million tokens read, %{output} per million written"
+  variable_price: The price depends on the request.
+  writing: Writing
+  creativity: Creativity
+  creativity_hint: Low values are predictable, high ones surprising.
+  automatic: Automatic
+  custom: Custom
+  length: Longest answer
+  length_hint: Long chapters need a long answer.
+  short: Short
+  medium: Medium
+  long: Long
+  very_long: Very long
+  steps: Steps per request
+  steps_hint: "Reading, writing and drawing each take one step."
+  memory: Remembered messages
+  memory_hint: How much of the conversation the AI sees again.
+  guidance: Guidance for every book
+  instructions: Instructions for the writer
+  instructions_hint: "No clichés. Never kill the dog. Always end a chapter on a question…"
+  image_style: Style of the pictures
+  image_style_hint: "Ink and watercolour, muted colours, no text in the picture…"
+skill_page:
+  about: "Skills teach the AI how to do one thing well. It picks the right one for each request, or you choose it next to the prompt."
+  built_in: Included
+  yours: Yours
+  add: Add your own
+  folder: Skills folder
+  folder_hint: "One folder per skill, with a SKILL.md file: a name, a description, then the instructions."
+  open: Open
+  reload: Refresh
+about:
+  version: "Version %{version}"
+  idle: "Updates are signed and checked before they are installed."
+  checking: Looking for an update…
+  up_to_date: You have the latest version.
+  available: "Version %{version} is available."
+  failed: The update did not work. Check your connection and try again.
+  check: Check for updates
+  install: Install and restart
+  automatic: Look for updates at startup
+  automatic_hint: Nothing is installed without asking you.
+  files: Files
+  books: Your books
+  open: Open
+  logs: Logs
+  logs_hint: Useful to understand a problem. They contain neither your stories nor your key.
+  project: Project
+  source: Source code
+tools:
+  read_chapter: Reading a chapter
+  create_chapter: Creating a chapter
+  write_chapter: Writing a chapter
+  append_to_chapter: Continuing a chapter
+  replace_passage: Revising a passage
+  update_chapter: Updating a chapter
+  update_book: Updating the book
+  read_context: Reading the story memory
+  save_context: Adding to the story memory
+  illustrate_chapter: Drawing an illustration
+  create_cover: Drawing the cover
+  load_skill: Learning a skill
+skills:
+  write-chapter: Write a chapter
+  revise-passage: Revise a passage
+  plan-story: Plan the story
+  build-world: Build the world
+  check-continuity: Check continuity
+  illustrate: Illustrate
+  about:
+    write-chapter: Writes or continues a chapter in the voice of the book.
+    revise-passage: Reworks a passage without disturbing what surrounds it.
+    plan-story: Turns an idea into a structure and a list of chapters.
+    build-world: "Creates characters, places and relationships that hold together."
+    check-continuity: Looks for contradictions between chapters and the story memory.
+    illustrate: "Draws illustrations and covers, with the same faces from one picture to the next."
+errors:
+  unknown: Something went wrong. The logs say more.
+  not_found: This no longer exists.
+  invalid: Something is missing or not valid.
+  newer_schema: This book was saved by a newer version of BookMark. Update the application to open it.
+  storage: A file could not be read or saved. Check the free space and the access to the folder.
+  busy: The AI is working on this book. Wait until it is done, or stop it.
+  missing_api_key: Add your OpenRouter key to let the AI write.
+  unauthorized: OpenRouter refused the key. Check it in the settings.
+  payment_required: Your OpenRouter account has no credit left.
+  refused: The model refused this request. Word it differently or choose another model.
+  rate_limited: Too many requests. Wait a little and try again.
+  network: OpenRouter cannot be reached. Check your connection.
+  provider: The model did not answer correctly. Try again or choose another one.

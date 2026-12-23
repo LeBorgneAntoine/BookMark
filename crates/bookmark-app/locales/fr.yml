@@ -1,0 +1,327 @@
+_version: 1
+common:
+  add: Ajouter
+  back: Retour
+  cancel: Annuler
+  close: Fermer
+  create: Créer
+  delete: Supprimer
+  more: Plus
+  retry: Réessayer
+  save: Enregistrer
+window:
+  minimize: Réduire
+  maximize: Agrandir
+  restore: Restaurer
+  close: Fermer
+shell:
+  library: Mes livres
+  update: Mise à jour disponible
+  updating: "Téléchargement de la mise à jour… %{percent} %"
+library:
+  title: Mes livres
+  search: Rechercher
+  new_book: Nouveau livre
+  empty: Votre étagère attend son premier livre
+  empty_hint: "Donnez-lui un titre et une idée. L’IA écrit, vous décidez : personnages, lieux, chapitres et chaque rebondissement."
+  nothing_found: Aucun livre ne correspond à cette recherche.
+  no_chapter: Pas encore de chapitre
+  one_chapter: "1 chapitre · %{words} mots"
+  chapters: "%{count} chapitres · %{words} mots"
+  delete_title: "Supprimer « %{title} » ?"
+  delete_text: "Le livre quitte votre bibliothèque. Ses fichiers sont conservés dans le dossier « .trash », à côté de vos livres."
+  deleted: Le livre a été déplacé dans la corbeille.
+form:
+  title: Titre
+  title_hint: Le titre de votre livre
+  author: Auteur
+  author_hint: Votre nom ou nom de plume
+  genre: Genre
+  genre_hint: Fantasy, policier, romance…
+  language: Écrit en
+  synopsis: Synopsis
+  synopsis_hint: De quoi parle l’histoire ? L’IA le garde toujours en tête.
+  style: Style d’écriture
+  style_hint: "Première personne, au passé, phrases courtes, humour noir…"
+  binding: Reliure
+  binding_number: "Reliure %{number}"
+  binding_under_picture: L’image de couverture cache la reliure sur le devant.
+  edit_book: Détails du livre
+  new_chapter: Nouveau chapitre
+  edit_chapter: Détails du chapitre
+  chapter_title_hint: Le titre du chapitre
+  chapter_summary: Ce qui s’y passe
+  chapter_summary_hint: Quelques phrases suffisent. L’IA les suit quand elle écrit le chapitre.
+contents:
+  title: Chapitres
+  empty: Pas encore de chapitre
+  empty_hint: Ajoutez-en un, ou demandez à l’IA de planifier toute l’histoire.
+  words: "%{count} mots"
+  total: "%{count} mots au total"
+  edit: Titre et résumé
+  up: Monter
+  down: Descendre
+  delete_title: "Supprimer le chapitre « %{title} » ?"
+  delete_text: Son texte quitte le livre.
+  deleted: Le chapitre a été supprimé.
+context:
+  title: Mémoire de l’histoire
+  add: Ajouter à la mémoire
+  empty: Rien à retenir pour l’instant
+  empty_hint: "Personnages, lieux, relations : l’IA connaît tout ce que vous ajoutez ici quand elle écrit. Elle la complète aussi."
+  name: Nom
+  name_hint: "Ada Lefèvre, le phare, le serment…"
+  summary: En une ligne
+  summary_hint: Toujours transmis à l’IA
+  details: Détails
+  details_hint: "Apparence, passé, secrets, façon de parler… L’IA les lit quand elle en a besoin."
+  related: Lié à
+  pinned: Toujours en tête
+  pinned_hint: L’IA reçoit tous les détails à chaque fois, au lieu de la seule ligne.
+  delete_title: "Oublier « %{name} » ?"
+  delete_text: L’IA n’en saura plus rien.
+  kinds:
+    character:
+      one: Personnage
+      many: Personnages
+    place:
+      one: Lieu
+      many: Lieux
+    relationship:
+      one: Relation
+      many: Relations
+    event:
+      one: Événement
+      many: Événements
+    object:
+      one: Objet
+      many: Objets
+    lore:
+      one: Univers
+      many: Univers
+    note:
+      one: Note
+      many: Notes
+book:
+  menu: Livre et couverture
+  manuscript: Modifier tout le chapitre
+  edit_paragraph: Modifier le paragraphe
+  write_here: Écrivez ici, ou laissez faire l’IA depuis le message ci-dessous.
+  rewrite: Réécrire
+  expand: Étoffer
+  shorten: Raccourcir
+  illustrate: Illustrer
+  ask: Demander
+cover:
+  generate: Créer une couverture avec l’IA
+  import: Choisir une image…
+  choose: Choisir
+  remove: Retirer l’image
+page:
+  chapter: "Chapitre %{number}"
+  contents: Table des matières
+  invitation: "Ce livre n’a pas encore de mots.\n\nDites à l’IA, ci-dessous, quelle histoire vous avez en tête, ou ajoutez votre premier chapitre."
+prompt:
+  label: Dites à l’IA quoi écrire
+  placeholder: Racontez l’histoire que vous voulez… l’IA l’écrit
+  about: "À propos de : « %{text} »"
+  clear_selection: Oublier la sélection
+  automatic: Automatique
+  skill: Compétence à utiliser
+  model: Changer de modèle
+  send: Envoyer
+  stop: Arrêter
+  rewrite: Réécris ce passage. Garde son sens et sa place dans l’histoire.
+  expand: "Étoffe ce passage : plus de sensations, plus de détails, les mêmes événements."
+  shorten: Raccourcis ce passage en gardant l’essentiel.
+  illustrate: Illustre ce passage.
+  cover: Crée une couverture pour ce livre.
+talk:
+  title: Conversation
+  empty: "Rien pour l’instant. Essayez « Planifie une histoire en dix chapitres » ou « Écris le premier chapitre »."
+  thinking: Réflexion…
+  writing: "%{tool} · %{count} mots"
+  cost: "%{amount} dépensés"
+  undo: Annuler ces changements
+  undone: Le livre est revenu à son état précédent.
+  clear: Effacer la conversation
+  clear_title: Effacer la conversation ?
+  clear_text: L’IA oublie ce qui a été dit. Votre livre et la mémoire de l’histoire ne changent pas.
+  step_limit: "L’IA s’est arrêtée après son nombre maximal d’étapes. Demandez-lui de continuer, ou augmentez la limite dans les réglages."
+  open_settings: Ouvrir les réglages
+settings:
+  title: Réglages
+  general: Général
+  appearance: Apparence
+  reading: Livre et lecture
+  ai: Intelligence artificielle
+  skills: Compétences
+  about: Mises à jour et à propos
+general:
+  interface: Interface
+  system: Système
+  language: Langue
+  language_hint: Chaque livre a sa propre langue, choisie dans ses détails.
+  author: Auteur
+  author_name: Nom d’auteur
+  author_name_hint: Imprimé sur la couverture des nouveaux livres.
+appearance:
+  colors: Couleurs
+  theme: Thème
+  graphite: Graphite
+  midnight: Minuit
+  light: Clair
+  system: Système
+  accent: Accent
+  neutral: Neutre
+  blue: Bleu
+  green: Vert
+  amber: Ambre
+  rose: Rose
+  violet: Violet
+  comfort: Confort
+  scale: Taille de l’interface
+  reduce_motion: Réduire les animations
+  reduce_motion_hint: Les pages et les panneaux changent aussitôt.
+reading:
+  text: Texte
+  font: Police
+  size: Taille du texte
+  line_height: Interligne
+  less: "Diminuer : %{name}"
+  more: "Augmenter : %{name}"
+  paragraphs: Paragraphes
+  indented: Alinéa
+  spaced: Espacés
+  justify: Justifier le texte
+  hyphenate: Couper les mots
+  drop_caps: Lettrine en tête de chapitre
+  page: Page
+  paper: Papier
+  ivory: Ivoire
+  white: Blanc
+  sepia: Sépia
+  slate: Ardoise
+  margins: Marges
+  narrow: Étroites
+  normal: Normales
+  wide: Larges
+  turning: Tourner les pages
+  effect: Effet
+  curl: Courbé
+  flat: Rigide
+  instant: Aucun
+  speed: Vitesse
+  slow: Lente
+  fast: Rapide
+  follow: Suivre l’écriture
+  follow_hint: Tourne les pages pendant que l’IA écrit.
+  sample_title: La Chambre de la lampe
+  sample: "Le gardien gravit lentement les dernières marches, une main sur la rampe froide. En bas, la mer s’était tue, comme elle le fait avant de changer d’avis.\n\nIl avait allumé cette lampe chaque soir pendant trente et un ans. Ce soir, pour la première fois, quelqu’un l’avait allumée avant lui.\n\n« Tu es en retard », dit une voix derrière la vitre.\n\nIl ne se retourna pas. Il est des voix que l’on reconnaît sans les avoir jamais entendues, et celle-ci l’attendait depuis l’hiver du naufrage."
+ai:
+  account: Compte OpenRouter
+  key: Clé d’API
+  key_hint: Conservée dans le gestionnaire d’identification de Windows et envoyée uniquement à OpenRouter.
+  get_key: Obtenir une clé
+  key_saved: La clé fonctionne et a été enregistrée.
+  forget_key: Oublier la clé
+  checking: Vérification de la clé…
+  no_key: "Pas encore de clé. L’IA ne peut pas écrire sans elle."
+  key_used: "La clé fonctionne. %{used} dépensés jusqu’ici."
+  key_left: "La clé fonctionne. %{used} dépensés jusqu’ici, il reste %{left}."
+  models: Modèles
+  text_model: Écrivain
+  image_model: Illustrateur
+  loading_models: Chargement de la liste des modèles…
+  no_models: La liste des modèles n’a pas pu être chargée.
+  unknown_model: Ce modèle n’est plus dans la liste d’OpenRouter.
+  price: "%{input} par million de jetons lus, %{output} par million écrits"
+  variable_price: Le prix dépend de la demande.
+  writing: Écriture
+  creativity: Créativité
+  creativity_hint: "Une valeur basse est prévisible, une valeur haute surprend."
+  automatic: Automatique
+  custom: Au choix
+  length: Réponse la plus longue
+  length_hint: Les longs chapitres demandent une longue réponse.
+  short: Courte
+  medium: Moyenne
+  long: Longue
+  very_long: Très longue
+  steps: Étapes par demande
+  steps_hint: "Lire, écrire et dessiner prennent chacun une étape."
+  memory: Messages retenus
+  memory_hint: La part de la conversation que l’IA revoit.
+  guidance: Consignes pour tous les livres
+  instructions: Consignes pour l’écrivain
+  instructions_hint: "Pas de clichés. Ne jamais tuer le chien. Toujours finir un chapitre sur une question…"
+  image_style: Style des images
+  image_style_hint: "Encre et aquarelle, couleurs sourdes, aucun texte dans l’image…"
+skill_page:
+  about: "Les compétences apprennent à l’IA à bien faire une chose. Elle choisit la bonne pour chaque demande, ou vous la choisissez à côté du message."
+  built_in: Fournies
+  yours: Les vôtres
+  add: Ajouter les vôtres
+  folder: Dossier des compétences
+  folder_hint: "Un dossier par compétence, avec un fichier SKILL.md : un nom, une description, puis les consignes."
+  open: Ouvrir
+  reload: Actualiser
+about:
+  version: "Version %{version}"
+  idle: "Les mises à jour sont signées et vérifiées avant d’être installées."
+  checking: Recherche d’une mise à jour…
+  up_to_date: Vous avez la dernière version.
+  available: "La version %{version} est disponible."
+  failed: La mise à jour n’a pas fonctionné. Vérifiez votre connexion et réessayez.
+  check: Rechercher une mise à jour
+  install: Installer et redémarrer
+  automatic: Rechercher les mises à jour au démarrage
+  automatic_hint: Rien n’est installé sans votre accord.
+  files: Fichiers
+  books: Vos livres
+  open: Ouvrir
+  logs: Journaux
+  logs_hint: Utiles pour comprendre un problème. Ils ne contiennent ni vos histoires ni votre clé.
+  project: Projet
+  source: Code source
+tools:
+  read_chapter: Lecture d’un chapitre
+  create_chapter: Création d’un chapitre
+  write_chapter: Écriture d’un chapitre
+  append_to_chapter: Suite d’un chapitre
+  replace_passage: Révision d’un passage
+  update_chapter: Mise à jour d’un chapitre
+  update_book: Mise à jour du livre
+  read_context: Lecture de la mémoire
+  save_context: Ajout à la mémoire
+  illustrate_chapter: Dessin d’une illustration
+  create_cover: Dessin de la couverture
+  load_skill: Apprentissage d’une compétence
+skills:
+  write-chapter: Écrire un chapitre
+  revise-passage: Réviser un passage
+  plan-story: Planifier l’histoire
+  build-world: Construire l’univers
+  check-continuity: Vérifier la cohérence
+  illustrate: Illustrer
+  about:
+    write-chapter: Écrit ou poursuit un chapitre dans la voix du livre.
+    revise-passage: Retravaille un passage sans déranger ce qui l’entoure.
+    plan-story: Transforme une idée en structure et en liste de chapitres.
+    build-world: "Crée des personnages, des lieux et des relations qui se tiennent."
+    check-continuity: Cherche les contradictions entre les chapitres et la mémoire de l’histoire.
+    illustrate: "Dessine illustrations et couvertures, avec les mêmes visages d’une image à l’autre."
+errors:
+  unknown: Quelque chose n’a pas fonctionné. Les journaux en disent plus.
+  not_found: Ceci n’existe plus.
+  invalid: Il manque quelque chose, ou une valeur n’est pas valide.
+  newer_schema: Ce livre a été enregistré par une version plus récente de BookMark. Mettez l’application à jour pour l’ouvrir.
+  storage: Un fichier n’a pas pu être lu ou enregistré. Vérifiez l’espace libre et l’accès au dossier.
+  busy: L’IA travaille sur ce livre. Attendez qu’elle ait fini, ou arrêtez-la.
+  missing_api_key: Ajoutez votre clé OpenRouter pour que l’IA puisse écrire.
+  unauthorized: OpenRouter a refusé la clé. Vérifiez-la dans les réglages.
+  payment_required: Votre compte OpenRouter n’a plus de crédit.
+  refused: Le modèle a refusé cette demande. Formulez-la autrement ou choisissez un autre modèle.
+  rate_limited: Trop de demandes. Attendez un peu et réessayez.
+  network: OpenRouter est injoignable. Vérifiez votre connexion.
+  provider: Le modèle n’a pas répondu correctement. Réessayez ou choisissez-en un autre.

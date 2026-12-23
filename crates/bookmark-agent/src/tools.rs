@@ -1,0 +1,139 @@
+//! What the model can do to a book.
+//!
+//! There is deliberately no tool to delete anything: that stays with the author.
+
+mod chapters;
+mod context;
+mod images;
+mod skill;
+
+use std::sync::{Mutex, PoisonError};
+
+use async_trait::async_trait;
+use bookmark_core::{
+    Error, Library, Result,
+    ai::{ImageModel, ToolSpec},
+    book::{Book, ChapterMeta},
+    id::{BookId, CheckpointId},
+    settings::AiSettings,
+};
+use serde::de::DeserializeOwned;
+use serde_json::Value;
+
+use crate::{events::Change, skills::SkillRegistry};
+
+pub const WRITE_CHAPTER: &str = "write_chapter";
+pub const APPEND_TO_CHAPTER: &str = "append_to_chapter";
+
+#[async_trait]
+pub trait Tool: Send + Sync {
+    fn spec(&self) -> ToolSpec;
+    async fn run(&self, context: &ToolContext<'_>, args: Value) -> Result<ToolOutput>;
+}
+
+pub struct ToolContext<'a> {
+    pub library: &'a Library,
+    pub images: &'a dyn ImageModel,
+    pub settings: &'a AiSettings,
+    pub skills: &'a SkillRegistry,
+    pub book: &'a BookId,
+    pub ledger: Ledger,
+}
+
+/// What a run has spent and how to undo it.
+#[derive(Default)]
+pub struct Ledger {
+    checkpoint: Mutex<Option<CheckpointId>>,
+    cost: Mutex<f64>,
+}
+
+impl Ledger {
+    pub fn add_cost(&self, cost: f64) {
+        *self.cost.lock().unwrap_or_else(PoisonError::into_inner) += cost;
+    }
+
+    pub fn cost(&self) -> f64 {
+        *self.cost.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    pub fn checkpoint(&self) -> Option<CheckpointId> {
+        self.checkpoint.lock().unwrap_or_else(PoisonError::into_inner).clone()
+    }
+}
+
+impl ToolContext<'_> {
+    pub fn load_book(&self) -> Result<Book> {
+        self.library.book(self.book)
+    }
+
+    /// Must be called before the first change, so the whole run can be undone.
+    pub fn prepare_change(&self) -> Result<()> {
+        let mut checkpoint = self.ledger.checkpoint.lock().unwrap_or_else(PoisonError::into_inner);
+        if checkpoint.is_none() {
+            *checkpoint = Some(self.library.checkpoint(self.book)?);
+        }
+        Ok(())
+    }
+}
+
+#[derive(Debug, Default)]
+pub struct ToolOutput {
+    /// Answer given to the model.
+    pub content: String,
+    /// What the tool acted on, shown to the author.
+    pub target: String,
+    pub change: Option<Change>,
+}
+
+pub fn all() -> Vec<Box<dyn Tool>> {
+    vec![
+        Box::new(skill::LoadSkill),
+        Box::new(chapters::ReadChapter),
+        Box::new(chapters::CreateChapter),
+        Box::new(chapters::WriteChapter),
+        Box::new(chapters::AppendToChapter),
+        Box::new(chapters::ReplacePassage),
+        Box::new(chapters::UpdateChapter),
+        Box::new(chapters::UpdateBook),
+        Box::new(context::ReadContext),
+        Box::new(context::SaveContext),
+        Box::new(images::IllustrateChapter),
+        Box::new(images::CreateCover),
+    ]
+}
+
+fn parse<T: DeserializeOwned>(args: Value) -> Result<T> {
+    serde_json::from_value(args).map_err(|error| Error::Invalid(format!("arguments: {error}")))
+}
+
+/// Models refer to chapters by position, starting at 1.
+pub fn chapter_by_number(book: &Book, number: usize) -> Result<&ChapterMeta> {
+    number.checked_sub(1).and_then(|index| book.chapters.get(index)).ok_or_else(|| {
+        Error::Invalid(format!(
+            "there is no chapter {number}; the book has {} chapters",
+            book.chapters.len()
+        ))
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashSet;
+
+    use super::*;
+
+    #[test]
+    fn tool_specs_are_well_formed() {
+        let mut names = HashSet::new();
+        for tool in all() {
+            let spec = tool.spec();
+            assert!(names.insert(spec.name), "duplicate tool {}", spec.name);
+            assert_eq!(spec.parameters["type"], "object", "{}", spec.name);
+            for required in spec.parameters["required"].as_array().into_iter().flatten() {
+                let name = required.as_str().unwrap();
+                assert!(spec.parameters["properties"].get(name).is_some(), "{}.{name}", spec.name);
+            }
+        }
+        assert!(names.contains(WRITE_CHAPTER) && names.contains(APPEND_TO_CHAPTER));
+    }
+}

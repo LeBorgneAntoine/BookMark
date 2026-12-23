@@ -1,0 +1,55 @@
+name: Release
+
+# Pushing a tag such as v0.2.0 builds, signs and publishes that version.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+
+      - name: Check the version and the notes
+        run: ./scripts/release.ps1 -Step Check -Tag $env:GITHUB_REF_NAME
+
+      - name: Test
+        run: cargo test --workspace --locked
+
+      - name: Build
+        run: cargo build --release --locked -p bookmark-app
+
+      - name: Install the packager
+        run: cargo install cargo-packager --locked --version 0.11.8
+
+      - name: Package and sign
+        env:
+          CARGO_PACKAGER_SIGN_PRIVATE_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+          CARGO_PACKAGER_SIGN_PRIVATE_KEY_PASSWORD: ""
+        run: cargo packager --release -p bookmark-app
+
+      - name: Write the update manifest
+        run: ./scripts/release.ps1 -Step Manifest -Tag $env:GITHUB_REF_NAME
+
+      # Published last, once every file is there, so the application never sees half a release.
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = $env:GITHUB_REF_NAME
+          gh release create $tag --draft --verify-tag --title "BookMark $($tag.TrimStart('v'))" --notes-file dist/notes.md
+          if ($LASTEXITCODE) { exit 1 }
+          gh release upload $tag (Get-Item dist/*-setup.exe) dist/latest.json
+          if ($LASTEXITCODE) { exit 1 }
+          gh release edit $tag --draft=false --latest

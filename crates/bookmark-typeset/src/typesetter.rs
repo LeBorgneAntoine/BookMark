@@ -1,0 +1,802 @@
+use std::{collections::HashMap, ops::Range, sync::Arc};
+
+use cosmic_text::{
+    Attrs, Buffer, Family, FontSystem, LayoutGlyph, Metrics, Shaping, Style, SwashCache, Weight,
+    Wrap, fontdb,
+};
+use image::RgbaImage;
+use unicode_linebreak::BreakOpportunity;
+
+pub use crate::fonts::BookFont;
+use crate::{
+    PAGE_HEIGHT, PAGE_WIDTH, Side,
+    breaking::{Break, Measure, Piece, break_lines},
+    fonts,
+    markdown::{Block, BlockKind, Run, Text, parse},
+    page::{Content, Glyph, Line, Page, Placed, Rect},
+    paginate::paginate,
+};
+
+const DROP_CAP_LINES: usize = 3;
+/// Shorter words are never hyphenated.
+const MIN_HYPHENATED: usize = 6;
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Margins {
+    Narrow,
+    #[default]
+    Normal,
+    Wide,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct PageStyle {
+    pub font: BookFont,
+    pub font_size: f32,
+    /// Multiple of the font size.
+    pub line_height: f32,
+    pub margins: Margins,
+    pub justify: bool,
+    /// Language tag used to hyphenate, or `None` to never split words.
+    pub hyphenate: Option<String>,
+    /// Indent paragraphs. Otherwise they are separated by space.
+    pub indent: bool,
+    pub drop_caps: bool,
+}
+
+impl Default for PageStyle {
+    fn default() -> Self {
+        Self {
+            font: BookFont::ALL[0],
+            font_size: 16.0,
+            line_height: 1.55,
+            margins: Margins::Normal,
+            justify: true,
+            hyphenate: Some("en".into()),
+            indent: true,
+            drop_caps: true,
+        }
+    }
+}
+
+impl PageStyle {
+    fn margins(&self) -> (f32, f32) {
+        match self.margins {
+            Margins::Narrow => (44.0, 36.0),
+            Margins::Normal => (56.0, 48.0),
+            Margins::Wide => (70.0, 64.0),
+        }
+    }
+
+    pub(crate) fn leading(&self) -> f32 {
+        (self.font_size * self.line_height).round()
+    }
+
+    /// Where text goes on a page. The inner margin is wider, to clear the fold.
+    pub fn text_area(&self, side: Side) -> Rect {
+        let (inner, outer) = self.margins();
+        let (top, bottom) = (54.0, 60.0);
+        let leading = self.leading();
+        // Whole lines only, so facing pages end at the same height.
+        let height = ((PAGE_HEIGHT - top - bottom) / leading).floor() * leading;
+        let x = if side == Side::Left { outer } else { inner };
+        Rect { x, y: top, width: PAGE_WIDTH - inner - outer, height }
+    }
+}
+
+/// Gives access to a book's pictures.
+pub trait Images {
+    fn get(&self, id: &str) -> Option<Arc<RgbaImage>>;
+}
+
+pub struct NoImages;
+
+impl Images for NoImages {
+    fn get(&self, _: &str) -> Option<Arc<RgbaImage>> {
+        None
+    }
+}
+
+/// What is printed above the text of a chapter.
+#[derive(Debug, Clone, Default)]
+pub struct Opening<'a> {
+    pub label: &'a str,
+    pub title: &'a str,
+}
+
+/// A line of the table of contents.
+#[derive(Debug, Clone)]
+pub struct Entry {
+    pub title: String,
+    pub page: String,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Font {
+    pub family: &'static str,
+    pub size: f32,
+    pub bold: bool,
+    pub italic: bool,
+    /// In ems.
+    pub tracking: f32,
+}
+
+#[derive(PartialEq, Eq, Hash)]
+struct BlockKey {
+    kind: BlockKindKey,
+    indent: bool,
+    drop_cap: bool,
+    /// Never leave what comes before alone at the bottom of a page.
+    glued: bool,
+    after_quote: bool,
+}
+
+#[derive(PartialEq, Eq, Hash)]
+enum BlockKindKey {
+    Paragraph(Text),
+    Heading(Text),
+    Quote(Text),
+    Break,
+    Image { id: String, caption: String, size: (u32, u32) },
+}
+
+/// Lays text out and draws it. Keeps fonts, glyphs and laid out paragraphs in memory, so
+/// typing or streaming into a chapter only costs the paragraph that changed.
+pub struct Typesetter {
+    pub(crate) fonts: FontSystem,
+    pub(crate) glyphs: SwashCache,
+    blocks: HashMap<BlockKey, Vec<Arc<Line>>>,
+    openings: HashMap<(String, String), Vec<Placed>>,
+    style: PageStyle,
+}
+
+/// Paragraphs kept before the cache starts over.
+const MAX_CACHED_BLOCKS: usize = 20_000;
+
+impl Default for Typesetter {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Typesetter {
+    pub fn new() -> Self {
+        let sources = fonts::FILES.map(|bytes| fontdb::Source::Binary(Arc::new(bytes)));
+        Self {
+            fonts: FontSystem::new_with_fonts(sources),
+            glyphs: SwashCache::new(),
+            blocks: HashMap::new(),
+            openings: HashMap::new(),
+            style: PageStyle::default(),
+        }
+    }
+
+    pub fn chapter(
+        &mut self,
+        style: &PageStyle,
+        opening: &Opening<'_>,
+        source: &str,
+        images: &dyn Images,
+    ) -> (Vec<Block>, Vec<Page>) {
+        if self.style != *style || self.blocks.len() > MAX_CACHED_BLOCKS {
+            self.blocks.clear();
+            self.openings.clear();
+            self.style = style.clone();
+        }
+        let area = style.text_area(Side::Left);
+        let blocks = parse(source);
+        let key = (opening.label.to_owned(), opening.title.to_owned());
+        let mut lines = match self.openings.get(&key) {
+            Some(lines) => lines.clone(),
+            None => {
+                let lines = self.opening(style, opening, area);
+                self.openings.insert(key, lines.clone());
+                lines
+            }
+        };
+        let mut previous: Option<&BlockKind> = None;
+        for (index, block) in blocks.iter().enumerate() {
+            let after_heading = matches!(previous, Some(BlockKind::Heading(_)));
+            let after_quote = matches!(previous, Some(BlockKind::Quote(_)));
+            let first = previous.is_none();
+            let key = BlockKey {
+                indent: style.indent && matches!(previous, Some(BlockKind::Paragraph(_))),
+                drop_cap: style.drop_caps && first,
+                glued: after_heading || first,
+                after_quote,
+                kind: match &block.kind {
+                    BlockKind::Paragraph(text) => BlockKindKey::Paragraph(text.clone()),
+                    BlockKind::Heading(text) => BlockKindKey::Heading(text.clone()),
+                    BlockKind::Quote(text) => BlockKindKey::Quote(text.clone()),
+                    BlockKind::Break => BlockKindKey::Break,
+                    BlockKind::Image { id, caption } => BlockKindKey::Image {
+                        id: id.clone(),
+                        caption: caption.clone(),
+                        size: images.get(id).map_or((3, 2), |image| image.dimensions()),
+                    },
+                },
+            };
+            let set = match self.blocks.get(&key) {
+                Some(lines) => lines.clone(),
+                None => {
+                    let mut lines = self.block(style, &key, area);
+                    if let Some(first) = lines.first_mut() {
+                        first.glued |= key.glued;
+                        if key.after_quote {
+                            let room = (style.leading() / 2.0).round();
+                            first.space_before = first.space_before.max(room);
+                        }
+                    }
+                    let lines: Vec<_> = lines.into_iter().map(Arc::new).collect();
+                    self.blocks.insert(key, lines.clone());
+                    lines
+                }
+            };
+            for line in set {
+                let origin = block.source.start;
+                lines.push(Placed { line, y: 0.0, block: Some(index), origin, entry: None });
+            }
+            previous = Some(&block.kind);
+        }
+        let pages = paginate(lines, area.height)
+            .into_iter()
+            .map(|lines| Page { lines, width: area.width })
+            .collect();
+        (blocks, pages)
+    }
+
+    fn opening(&mut self, style: &PageStyle, opening: &Opening<'_>, area: Rect) -> Vec<Placed> {
+        let leading = style.leading();
+        let family = style.font.family;
+        let size = style.font_size;
+        let mut lines = vec![space((leading * 4.0).min(area.height * 0.2))];
+        let label = opening.label.to_uppercase();
+        let small = Font { family, size: size * 0.72, bold: false, italic: false, tracking: 0.16 };
+        lines.extend(self.centered(&label, small, area.width, leading));
+        let large = Font { family, size: size * 1.75, bold: false, italic: false, tracking: 0.0 };
+        lines.extend(self.centered(opening.title, large, area.width, (size * 2.1).round()));
+        let rule = Rect { x: area.width / 2.0 - 16.0, y: leading * 0.7, width: 32.0, height: 0.8 };
+        lines.push(Line {
+            height: leading * 2.0,
+            space_before: 0.0,
+            glued: true,
+            content: Content::Rule { rect: rule },
+        });
+        // Bring the first line of text back on the grid shared by facing pages.
+        let used: f32 = lines.iter().map(|line| line.height).sum();
+        lines.push(space((used / leading).ceil() * leading - used));
+        placed(lines)
+    }
+
+    fn block(&mut self, style: &PageStyle, key: &BlockKey, area: Rect) -> Vec<Line> {
+        let leading = style.leading();
+        let font = Font {
+            family: style.font.family,
+            size: style.font_size,
+            bold: false,
+            italic: false,
+            tracking: 0.0,
+        };
+        let paragraph_space = if style.indent { 0.0 } else { (leading * 0.6).round() };
+        match &key.kind {
+            BlockKindKey::Paragraph(text) => {
+                let indent = if key.indent { style.font_size * 1.4 } else { 0.0 };
+                let mut lines = Vec::new();
+                if key.drop_cap {
+                    lines = self.with_drop_cap(style, text, font, area.width);
+                }
+                if lines.is_empty() {
+                    let set = Setting { width: area.width, x: 0.0, reductions: &[indent] };
+                    lines = self.text_lines(style, text, font, &set);
+                }
+                keep_ends_together(&mut lines);
+                if let Some(first) = lines.first_mut() {
+                    first.space_before = paragraph_space;
+                }
+                lines
+            }
+            BlockKindKey::Heading(text) => {
+                let font = Font { size: style.font_size * 1.2, bold: true, ..font };
+                let set = Setting { width: area.width, x: 0.0, reductions: &[] };
+                let style = PageStyle { justify: false, hyphenate: None, ..style.clone() };
+                let mut lines = self.text_lines(&style, text, font, &set);
+                glue(&mut lines);
+                if let Some(first) = lines.first_mut() {
+                    first.space_before = leading;
+                }
+                lines
+            }
+            BlockKindKey::Quote(text) => {
+                let inset = style.font_size * 1.5;
+                let set = Setting { width: area.width - 2.0 * inset, x: inset, reductions: &[] };
+                let mut lines = self.text_lines(style, text, Font { italic: true, ..font }, &set);
+                keep_ends_together(&mut lines);
+                if let Some(first) = lines.first_mut() {
+                    first.space_before = (leading / 2.0).round();
+                }
+                lines
+            }
+            BlockKindKey::Break => {
+                let mut lines = self.centered("*   *   *", font, area.width, leading * 2.0);
+                for line in &mut lines {
+                    line.glued = true;
+                    if let Content::Text { glyphs, .. } = &mut line.content {
+                        // The ornament is not in the manuscript as such.
+                        glyphs.iter_mut().for_each(|glyph| glyph.source = 0..0);
+                    }
+                }
+                lines
+            }
+            BlockKindKey::Image { id, caption, size } => {
+                self.image_lines(style, font, id, caption, *size, area)
+            }
+        }
+    }
+
+    fn image_lines(
+        &mut self,
+        style: &PageStyle,
+        font: Font,
+        id: &str,
+        caption: &str,
+        (width, height): (u32, u32),
+        area: Rect,
+    ) -> Vec<Line> {
+        let leading = style.leading();
+        let ratio = width.max(1) as f32 / height.max(1) as f32;
+        let box_height = (area.width / ratio).min(area.height * 0.72);
+        let box_width = box_height * ratio;
+        let total = (box_height / leading).ceil() * leading;
+        let rect = Rect {
+            x: (area.width - box_width) / 2.0,
+            y: (total - box_height) / 2.0,
+            width: box_width,
+            height: box_height,
+        };
+        let mut lines = vec![Line {
+            height: total,
+            space_before: leading,
+            glued: false,
+            content: Content::Image { id: id.to_owned(), rect },
+        }];
+        if !caption.is_empty() {
+            let font = Font { size: font.size * 0.84, italic: true, ..font };
+            let mut caption = self.centered(caption, font, area.width, leading);
+            glue(&mut caption);
+            lines.append(&mut caption);
+        }
+        lines.push(Line { glued: true, ..space(leading) });
+        lines
+    }
+
+    /// Returns nothing when the paragraph is not suited to a drop cap.
+    fn with_drop_cap(
+        &mut self,
+        style: &PageStyle,
+        text: &Text,
+        font: Font,
+        width: f32,
+    ) -> Vec<Line> {
+        let Some(letter) = text.plain.chars().next().filter(|c| c.is_alphabetic()) else {
+            return Vec::new();
+        };
+        let leading = style.leading();
+        let Some(ratio) = self.cap_height(font) else { return Vec::new() };
+        let height = leading * (DROP_CAP_LINES - 1) as f32 + font.size * ratio;
+        let cap_font = Font { size: height / ratio, ..font };
+        let cap = slice(text, 0..letter.len_utf8());
+        let Some(mut glyph) = self.shape(&cap, cap_font).into_iter().next() else {
+            return Vec::new();
+        };
+        let reductions = [glyph.w + font.size * 0.35; DROP_CAP_LINES];
+        let set = Setting { width, x: 0.0, reductions: &reductions };
+        let rest = slice(text, letter.len_utf8()..text.plain.len());
+        let mut lines = self.text_lines(style, &rest, font, &set);
+        if lines.len() <= DROP_CAP_LINES {
+            return Vec::new();
+        }
+        glyph.y = leading * (DROP_CAP_LINES - 1) as f32;
+        // Large letters have a visible gap on their left: align the stem with the margin.
+        if let Some(font) = self.fonts.get_font(glyph.font_id, glyph.font_weight) {
+            let font = font.as_swash();
+            let bearing = font.glyph_metrics(&[]).lsb(glyph.glyph_id);
+            glyph.x -= bearing * cap_font.size / f32::from(font.metrics(&[]).units_per_em);
+        }
+        let source = text.to_source(0);
+        if let Content::Text { glyphs, .. } = &mut lines[0].content {
+            let glyph = Glyph { source: source..source + letter.len_utf8(), shape: glyph };
+            glyphs.insert(0, glyph);
+        }
+        glue(&mut lines[..DROP_CAP_LINES]);
+        lines[0].glued = false;
+        lines
+    }
+
+    fn cap_height(&mut self, font: Font) -> Option<f32> {
+        let sample = Text::from("H");
+        let glyph = self.shape(&sample, font).into_iter().next()?;
+        let font = self.fonts.get_font(glyph.font_id, glyph.font_weight)?;
+        let metrics = font.as_swash().metrics(&[]);
+        let ratio = metrics.cap_height / f32::from(metrics.units_per_em);
+        (0.4..1.0).contains(&ratio).then_some(ratio)
+    }
+
+    /// Breaks text into lines.
+    fn text_lines(
+        &mut self,
+        style: &PageStyle,
+        text: &Text,
+        font: Font,
+        set: &Setting<'_>,
+    ) -> Vec<Line> {
+        let leading = style.leading().max((font.size * 1.3).round());
+        let glyphs = self.shape(text, font);
+        let hyphen = self.shape(&Text::from("-"), font).into_iter().next();
+        let hyphen_width = hyphen.as_ref().map_or(0.0, |glyph| glyph.w);
+        let mut breaks = break_points(&text.plain, style.hyphenate.as_deref(), hyphen_width);
+        add_emergency_breaks(&mut breaks, &glyphs, set.width);
+        let pieces = pieces(&text.plain, &glyphs, &breaks);
+        let shapes: Vec<Piece> = pieces.iter().map(|(_, piece)| *piece).collect();
+        let measure = Measure { width: set.width, reductions: set.reductions };
+        let ranges = break_lines(&shapes, &measure);
+        let count = ranges.len();
+        let baseline = baseline(leading, font.size);
+        ranges
+            .into_iter()
+            .enumerate()
+            .map(|(index, range)| {
+                let last = &shapes[range.end - 1];
+                let hyphenated = matches!(last.after, Break::Hyphen(_)) && index + 1 < count;
+                let full = measure.line(index);
+                let line = &pieces[range];
+                let inner = &line[..line.len() - 1];
+                let spaces: f32 = inner.iter().map(|(_, piece)| piece.space).sum();
+                let natural: f32 = line.iter().map(|(_, piece)| piece.width).sum::<f32>()
+                    + spaces
+                    + if hyphenated { hyphen_width } else { 0.0 };
+                let ends_paragraph = index + 1 == count || last.after == Break::Forced;
+                let slack = full - natural;
+                let stretch = if spaces > 0.0 && (slack < 0.0 || (style.justify && !ends_paragraph))
+                {
+                    1.0 + slack / spaces
+                } else {
+                    1.0
+                };
+                let mut x = set.x + (set.width - full);
+                let mut placed = Vec::new();
+                for (range, piece) in line {
+                    let origin = glyphs.get(range.start).map_or(0.0, |glyph| glyph.x);
+                    for glyph in &glyphs[range.clone()] {
+                        let start = text.to_source(glyph.start);
+                        let source = start..start + (glyph.end - glyph.start);
+                        let mut shape = glyph.clone();
+                        shape.x = x + (glyph.x - origin);
+                        placed.push(Glyph { shape, source });
+                    }
+                    x += piece.width + piece.space * stretch;
+                }
+                // The space that ends a line takes no room.
+                let trailing = line.last().map_or(0.0, |(_, piece)| piece.space);
+                if trailing > 0.0 {
+                    let text = &text.plain;
+                    placed
+                        .iter_mut()
+                        .rev()
+                        .take_while(|glyph| {
+                            text[glyph.shape.start..glyph.shape.end].trim().is_empty()
+                        })
+                        .for_each(|glyph| glyph.shape.w = 0.0);
+                }
+                if hyphenated && let Some(mut hyphen) = hyphen.clone() {
+                    let end = placed.last().map_or(0, |glyph| glyph.source.end);
+                    hyphen.x = x - last.space * stretch;
+                    placed.push(Glyph { shape: hyphen, source: end..end });
+                }
+                Line {
+                    height: leading,
+                    space_before: 0.0,
+                    glued: false,
+                    content: Content::Text { glyphs: placed, baseline },
+                }
+            })
+            .collect()
+    }
+
+    fn centered(&mut self, text: &str, font: Font, width: f32, height: f32) -> Vec<Line> {
+        let style = PageStyle { justify: false, hyphenate: None, ..self.style.clone() };
+        let set = Setting { width, x: 0.0, reductions: &[] };
+        let mut lines = self.text_lines(&style, &Text::from(text), font, &set);
+        for line in &mut lines {
+            line.height = height;
+            line.glued = true;
+            if let Content::Text { glyphs, baseline: at } = &mut line.content {
+                *at = baseline(height, font.size);
+                let end = glyphs
+                    .iter()
+                    .rev()
+                    .find(|glyph| !text[glyph.source.clone()].trim().is_empty())
+                    .map_or(0.0, |glyph| glyph.shape.x + glyph.shape.w);
+                let shift = (width - end) / 2.0;
+                glyphs.iter_mut().for_each(|glyph| glyph.shape.x += shift);
+            }
+        }
+        lines
+    }
+
+    pub(crate) fn cover_text(
+        &mut self,
+        text: &str,
+        font: Font,
+        width: f32,
+        height: f32,
+    ) -> Vec<Line> {
+        self.centered(text, font, width, height)
+    }
+
+    /// Title, author and genre on a page of their own.
+    pub fn title_page(
+        &mut self,
+        style: &PageStyle,
+        title: &str,
+        author: &str,
+        genre: &str,
+    ) -> Page {
+        let area = style.text_area(Side::Right);
+        let family = style.font.family;
+        let font = |size: f32| Font { family, size, bold: false, italic: false, tracking: 0.0 };
+        let mut lines = vec![space(area.height * 0.24)];
+        lines.extend(self.centered(title, font(34.0), area.width, 44.0));
+        let rule = Rect { x: area.width / 2.0 - 20.0, y: 22.0, width: 40.0, height: 0.8 };
+        lines.push(Line { content: Content::Rule { rect: rule }, ..space(46.0) });
+        let author_font = Font { italic: true, ..font(18.0) };
+        lines.extend(self.centered(author, author_font, area.width, 28.0));
+        let genre_font = Font { tracking: 0.16, ..font(10.5) };
+        let mut genre = self.centered(&genre.to_uppercase(), genre_font, area.width, 20.0);
+        let used: f32 = lines.iter().chain(&genre).map(|line| line.height).sum();
+        lines.push(space((area.height - used).max(0.0)));
+        lines.append(&mut genre);
+        single_page(lines, area)
+    }
+
+    pub fn contents(&mut self, style: &PageStyle, heading: &str, entries: &[Entry]) -> Vec<Page> {
+        let area = style.text_area(Side::Left);
+        let family = style.font.family;
+        let size = style.font_size;
+        let font = Font { family, size, bold: false, italic: false, tracking: 0.0 };
+        let leading = style.leading();
+        let mut lines = vec![space(leading)];
+        let title = Font { size: size * 1.5, ..font };
+        lines.extend(self.centered(heading, title, area.width, leading * 2.0));
+        lines.push(space(leading));
+        let mut lines = placed(lines);
+        let ragged = PageStyle { justify: false, hyphenate: None, ..style.clone() };
+        for (index, entry) in entries.iter().enumerate() {
+            let set = Setting { width: area.width - 44.0, x: 0.0, reductions: &[] };
+            let mut entry_lines =
+                self.text_lines(&ragged, &Text::from(entry.title.as_str()), font, &set);
+            let number = self.shape(&Text::from(entry.page.as_str()), font);
+            let width: f32 = number.iter().map(|glyph| glyph.w).sum();
+            if let Some(Line { content: Content::Text { glyphs, .. }, .. }) = entry_lines.last_mut()
+            {
+                glyphs.extend(number.into_iter().map(|mut shape| {
+                    shape.x += area.width - width;
+                    Glyph { shape, source: 0..0 }
+                }));
+            }
+            glue(&mut entry_lines);
+            if let Some(first) = entry_lines.first_mut() {
+                first.glued = false;
+                first.space_before = (leading * 0.3).round();
+            }
+            lines.extend(placed(entry_lines).into_iter().map(|mut line| {
+                line.entry = Some(index);
+                line
+            }));
+        }
+        paginate(lines, area.height)
+            .into_iter()
+            .map(|lines| Page { lines, width: area.width })
+            .collect()
+    }
+
+    /// A page with a short message in its middle, in italics.
+    pub fn message_page(&mut self, style: &PageStyle, message: &str) -> Page {
+        let area = style.text_area(Side::Left);
+        let font = Font {
+            family: style.font.family,
+            size: style.font_size,
+            bold: false,
+            italic: true,
+            tracking: 0.0,
+        };
+        let mut lines = vec![space(area.height * 0.36)];
+        lines.extend(self.centered(message, font, area.width * 0.999, style.leading()));
+        single_page(lines, area)
+    }
+
+    /// Glyphs of a text on a single line, or one line per line break.
+    pub(crate) fn shape(&mut self, text: &Text, font: Font) -> Vec<LayoutGlyph> {
+        if text.plain.is_empty() {
+            return Vec::new();
+        }
+        let metrics = Metrics::new(font.size, font.size);
+        let mut buffer = Buffer::new_empty(metrics);
+        buffer.set_wrap(Wrap::None);
+        buffer.set_size(None, None);
+        let base = Attrs::new().family(Family::Name(font.family)).letter_spacing(font.tracking);
+        let spans = text.runs.iter().map(|run| {
+            let bold = run.bold || font.bold;
+            let italic = run.italic != font.italic;
+            let attrs = base
+                .clone()
+                .weight(if bold { Weight::BOLD } else { Weight::NORMAL })
+                .style(if italic { Style::Italic } else { Style::Normal });
+            (&text.plain[run.range.clone()], attrs)
+        });
+        buffer.set_rich_text(spans, &base, Shaping::Advanced, None);
+        buffer.shape_until_scroll(&mut self.fonts, false);
+
+        let starts: Vec<usize> =
+            std::iter::once(0).chain(text.plain.match_indices('\n').map(|(i, _)| i + 1)).collect();
+        let mut glyphs = Vec::new();
+        for run in buffer.layout_runs() {
+            let start = starts.get(run.line_i).copied().unwrap_or(0);
+            glyphs.extend(run.glyphs.iter().cloned().map(|mut glyph| {
+                glyph.start += start;
+                glyph.end += start;
+                glyph.y = 0.0;
+                glyph
+            }));
+        }
+        glyphs
+    }
+}
+
+/// Where lines go in a column.
+struct Setting<'a> {
+    width: f32,
+    x: f32,
+    reductions: &'a [f32],
+}
+
+impl From<&str> for Text {
+    fn from(plain: &str) -> Self {
+        let run = Run { range: 0..plain.len(), source: 0, bold: false, italic: false };
+        Self { plain: plain.to_owned(), runs: vec![run] }
+    }
+}
+
+/// Part of a text. Positions in the source are kept.
+fn slice(text: &Text, range: Range<usize>) -> Text {
+    let runs = text
+        .runs
+        .iter()
+        .filter(|run| run.range.start < range.end && run.range.end > range.start)
+        .map(|run| {
+            let start = run.range.start.max(range.start);
+            let end = run.range.end.min(range.end);
+            Run {
+                range: start - range.start..end - range.start,
+                source: run.source + (start - run.range.start),
+                ..*run
+            }
+        })
+        .collect();
+    Text { plain: text.plain[range].to_owned(), runs }
+}
+
+/// Every place where a line may end, in order.
+fn break_points(text: &str, language: Option<&str>, hyphen: f32) -> Vec<(usize, Break)> {
+    let mut points: Vec<(usize, Break)> = unicode_linebreak::linebreaks(text)
+        .map(|(at, kind)| {
+            let forced = kind == BreakOpportunity::Mandatory && at < text.len();
+            (at, if forced { Break::Forced } else { Break::Allowed })
+        })
+        .collect();
+    let language = language
+        .and_then(|tag| <[u8; 2]>::try_from(tag.as_bytes().get(..2)?).ok())
+        .and_then(hypher::Lang::from_iso);
+    if let Some(language) = language {
+        let mut start = 0;
+        for word in text.split(|c: char| !c.is_alphabetic()) {
+            let at = word.as_ptr() as usize - text.as_ptr() as usize;
+            debug_assert!(at >= start);
+            start = at;
+            if word.chars().count() < MIN_HYPHENATED {
+                continue;
+            }
+            let mut position = at;
+            for syllable in hypher::hyphenate(word, language) {
+                position += syllable.len();
+                if position < at + word.len() {
+                    points.push((position, Break::Hyphen(hyphen)));
+                }
+            }
+        }
+        points.sort_by_key(|(at, _)| *at);
+        points.dedup_by_key(|(at, _)| *at);
+    }
+    points
+}
+
+/// Lets a word wider than the line break between any two letters.
+fn add_emergency_breaks(points: &mut Vec<(usize, Break)>, glyphs: &[LayoutGlyph], width: f32) {
+    let mut extra = Vec::new();
+    let mut start = 0;
+    for (end, _) in points.iter() {
+        let inside = || glyphs.iter().filter(|g| g.start >= start && g.start < *end);
+        if inside().map(|glyph| glyph.w).sum::<f32>() > width {
+            extra.extend(inside().skip(1).map(|glyph| (glyph.start, Break::Allowed)));
+        }
+        start = *end;
+    }
+    if !extra.is_empty() {
+        points.extend(extra);
+        points.sort_by_key(|(at, _)| *at);
+        points.dedup_by_key(|(at, _)| *at);
+    }
+}
+
+/// Groups glyphs into unbreakable pieces.
+fn pieces(
+    text: &str,
+    glyphs: &[LayoutGlyph],
+    breaks: &[(usize, Break)],
+) -> Vec<(Range<usize>, Piece)> {
+    let mut pieces = Vec::with_capacity(breaks.len());
+    let mut from = 0;
+    for (end, after) in breaks {
+        let to = from + glyphs[from..].iter().take_while(|glyph| glyph.start < *end).count();
+        if to == from && *after != Break::Forced {
+            continue;
+        }
+        let is_space = |glyph: &LayoutGlyph| {
+            text[glyph.start..glyph.end].chars().all(|c| c == ' ' || c == '\n' || c == '\t')
+        };
+        let solid = from + glyphs[from..to].iter().rposition(|g| !is_space(g)).map_or(0, |i| i + 1);
+        let sum = |range: Range<usize>| glyphs[range].iter().map(|glyph| glyph.w).sum::<f32>();
+        let piece = Piece { width: sum(from..solid), space: sum(solid..to), after: *after };
+        pieces.push((from..to, piece));
+        from = to;
+    }
+    pieces
+}
+
+/// Puts the text in the optical middle of its line.
+fn baseline(height: f32, size: f32) -> f32 {
+    (height / 2.0 + size * 0.34).round()
+}
+
+fn space(height: f32) -> Line {
+    Line { height, space_before: 0.0, glued: true, content: Content::Space }
+}
+
+fn glue(lines: &mut [Line]) {
+    lines.iter_mut().for_each(|line| line.glued = true);
+}
+
+/// No page starts with the last line of a paragraph, or ends with its first.
+fn keep_ends_together(lines: &mut [Line]) {
+    let count = lines.len();
+    if count > 1 {
+        lines[1].glued = true;
+        lines[count - 1].glued = true;
+    }
+}
+
+fn placed(lines: Vec<Line>) -> Vec<Placed> {
+    lines
+        .into_iter()
+        .map(|line| Placed { line: Arc::new(line), y: 0.0, block: None, origin: 0, entry: None })
+        .collect()
+}
+
+fn single_page(lines: Vec<Line>, area: Rect) -> Page {
+    let mut y = 0.0;
+    let mut lines = placed(lines);
+    for line in &mut lines {
+        line.y = y;
+        y += line.line.height;
+    }
+    Page { lines, width: area.width }
+}

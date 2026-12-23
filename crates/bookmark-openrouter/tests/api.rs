@@ -1,0 +1,265 @@
+//! The client against a mock server speaking OpenRouter's documented format.
+
+// Helpers outside test functions are not covered by `allow-unwrap-in-tests`.
+#![allow(clippy::unwrap_used)]
+
+use std::sync::Arc;
+
+use base64::{Engine, engine::general_purpose::STANDARD};
+use bookmark_core::{
+    Error, Result,
+    ai::{
+        ChatRequest, Completion, FinishReason, ImageModel, ImageRequest, ImageShape, Message,
+        StreamEvent, TextModel, ToolCall, ToolSpec,
+    },
+    ports::SecretStore,
+};
+use bookmark_openrouter::OpenRouter;
+use serde_json::{Value, json};
+use wiremock::{
+    Mock, MockServer, ResponseTemplate,
+    matchers::{header, method, path, query_param},
+};
+
+struct Key(Option<&'static str>);
+
+impl SecretStore for Key {
+    fn api_key(&self) -> Result<Option<String>> {
+        Ok(self.0.map(Into::into))
+    }
+    fn set_api_key(&self, _: &str) -> Result<()> {
+        Ok(())
+    }
+    fn delete_api_key(&self) -> Result<()> {
+        Ok(())
+    }
+}
+
+fn client(server: &MockServer) -> OpenRouter {
+    OpenRouter::with_base_url(Arc::new(Key(Some("test-key"))), &server.uri()).unwrap()
+}
+
+fn request() -> ChatRequest {
+    ChatRequest {
+        model: "a/b".into(),
+        messages: vec![
+            Message::System("sys".into()),
+            Message::User("hi".into()),
+            Message::Assistant(Completion {
+                tool_calls: vec![ToolCall {
+                    id: "c0".into(),
+                    name: "look".into(),
+                    arguments: "{}".into(),
+                }],
+                reasoning: vec![json!({"type": "reasoning.text", "text": "hm"})],
+                ..Default::default()
+            }),
+            Message::ToolResult { call_id: "c0".into(), content: "seen".into() },
+        ],
+        tools: vec![ToolSpec {
+            name: "look",
+            description: "Looks",
+            parameters: json!({"type": "object"}),
+        }],
+        temperature: None,
+        max_output_tokens: 100,
+    }
+}
+
+fn sse(events: &[Value]) -> ResponseTemplate {
+    let mut body = String::from(": OPENROUTER PROCESSING\n\n");
+    for event in events {
+        body.push_str(&format!("data: {event}\n\n"));
+    }
+    body.push_str("data: [DONE]\n\n");
+    ResponseTemplate::new(200).set_body_raw(body, "text/event-stream")
+}
+
+async fn chat(
+    server: &MockServer,
+    response: ResponseTemplate,
+) -> (Result<Completion>, Vec<StreamEvent>) {
+    Mock::given(method("POST"))
+        .and(path("/chat/completions"))
+        .and(header("authorization", "Bearer test-key"))
+        .respond_with(response)
+        .mount(server)
+        .await;
+    let mut events = Vec::new();
+    let result = client(server).complete(request(), &mut |event| events.push(event)).await;
+    (result, events)
+}
+
+#[tokio::test]
+async fn streams_text_and_parallel_tool_calls() {
+    let server = MockServer::start().await;
+    let delta =
+        |delta: Value| json!({"choices": [{"index": 0, "delta": delta, "finish_reason": null}]});
+    let (result, events) = chat(
+        &server,
+        sse(&[
+            delta(json!({"role": "assistant", "content": "On "})),
+            delta(json!({"content": "it."})),
+            delta(json!({"tool_calls": [{"index": 0, "id": "c1", "type": "function", "function": {"name": "look", "arguments": ""}}]})),
+            delta(json!({"tool_calls": [{"index": 0, "function": {"arguments": "{\"a\""}}]})),
+            delta(json!({"tool_calls": [{"index": 0, "function": {"arguments": ":1}"}}]})),
+            delta(json!({"tool_calls": [{"index": 1, "id": "c2", "type": "function", "function": {"name": "look", "arguments": "{}"}}]})),
+            json!({"choices": [{"index": 0, "delta": {"content": ""}, "finish_reason": "tool_calls"}]}),
+            json!({"choices": [{"index": 0, "delta": {}, "finish_reason": "tool_calls"}], "usage": {"prompt_tokens": 1, "completion_tokens": 2, "cost": 0.5}}),
+        ]),
+    )
+    .await;
+
+    let completion = result.unwrap();
+    assert_eq!(completion.text, "On it.");
+    assert_eq!(completion.finish, FinishReason::ToolCalls);
+    assert_eq!(completion.cost, 0.5);
+    let calls: Vec<_> =
+        completion.tool_calls.iter().map(|c| (c.id.as_str(), c.arguments.as_str())).collect();
+    assert_eq!(calls, [("c1", "{\"a\":1}"), ("c2", "{}")]);
+    assert_eq!(events[0], StreamEvent::Text("On ".into()));
+    assert_eq!(events[2], StreamEvent::ToolCallStarted { index: 0, name: "look".into() });
+
+    // The history is sent back in the format the API expects.
+    let sent: Value = server.received_requests().await.unwrap()[0].body_json().unwrap();
+    assert_eq!(sent["messages"][2]["content"], Value::Null);
+    assert_eq!(sent["messages"][2]["tool_calls"][0]["function"]["name"], "look");
+    assert_eq!(sent["messages"][2]["reasoning_details"][0]["text"], "hm");
+    assert_eq!(sent["messages"][3]["tool_call_id"], "c0");
+    assert!(sent.get("temperature").is_none());
+}
+
+#[tokio::test]
+async fn reports_errors_sent_in_the_middle_of_a_stream() {
+    let server = MockServer::start().await;
+    let (result, _) = chat(
+        &server,
+        sse(&[json!({"error": {"code": 429, "message": "slow down"}, "choices": [{"index": 0, "delta": {"content": ""}, "finish_reason": "error"}]})]),
+    )
+    .await;
+    assert!(matches!(result, Err(Error::RateLimited)));
+}
+
+#[tokio::test]
+async fn a_truncated_stream_is_an_error() {
+    let server = MockServer::start().await;
+    let body =
+        "data: {\"choices\":[{\"delta\":{\"content\":\"Once\"},\"finish_reason\":null}]}\n\n";
+    let (result, events) =
+        chat(&server, ResponseTemplate::new(200).set_body_raw(body, "text/event-stream")).await;
+    assert!(matches!(result, Err(Error::Network(_))));
+    assert_eq!(events, [StreamEvent::Text("Once".into())]);
+}
+
+#[tokio::test]
+async fn maps_http_errors() {
+    for (status, code) in
+        [(401, "unauthorized"), (402, "payment_required"), (403, "refused"), (502, "provider")]
+    {
+        let server = MockServer::start().await;
+        let body = json!({"error": {"code": status, "message": "no"}});
+        let (result, _) = chat(&server, ResponseTemplate::new(status).set_body_json(body)).await;
+        assert_eq!(result.unwrap_err().code(), code);
+    }
+}
+
+#[tokio::test]
+async fn a_missing_key_never_reaches_the_network() {
+    let server = MockServer::start().await;
+    let client = OpenRouter::with_base_url(Arc::new(Key(None)), &server.uri()).unwrap();
+    let result = client.complete(request(), &mut |_| {}).await;
+    assert!(matches!(result, Err(Error::MissingApiKey)));
+    assert!(server.received_requests().await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn generates_images_with_supported_parameters_only() {
+    let server = MockServer::start().await;
+    Mock::given(path("/images/models"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"data": [
+            {"id": "x/draw", "name": "Draw", "supported_parameters": {"aspect_ratio": {"type": "enum", "values": ["1:1", "3:4"]}}},
+            {"id": "x/vector", "name": "Vector", "supported_parameters": {"aspect_ratio": {"type": "enum", "values": ["1:1"]}, "output_format": {"type": "enum", "values": ["svg"]}}},
+            {"id": "x/erase", "name": "Erase", "supported_parameters": {"n": {"type": "range"}}},
+        ]})))
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(path("/images"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "created": 1, "data": [{"b64_json": STANDARD.encode("pixels"), "media_type": "image/png"}],
+            "usage": {"cost": 0.04}
+        })))
+        .mount(&server)
+        .await;
+
+    let client = client(&server);
+    let models = client.image_models().await.unwrap();
+    assert_eq!(models.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), ["x/draw"]);
+
+    let image = client
+        .generate(ImageRequest {
+            model: "x/draw".into(),
+            prompt: "a lamp".into(),
+            shape: ImageShape::Portrait,
+        })
+        .await
+        .unwrap();
+    assert_eq!((image.bytes.as_slice(), image.cost), (b"pixels".as_slice(), 0.04));
+    let requests = server.received_requests().await.unwrap();
+    let sent: Value = requests.last().unwrap().body_json().unwrap();
+    assert_eq!(sent["aspect_ratio"], "3:4");
+    assert!(sent.get("output_format").is_none());
+}
+
+#[tokio::test]
+async fn lists_text_models_with_prices_per_million() {
+    let server = MockServer::start().await;
+    Mock::given(path("/models"))
+        .and(query_param("supported_parameters", "tools"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"data": [
+            {"id": "a/b", "name": "B", "context_length": 1000, "pricing": {"prompt": "0.000002", "completion": "0.00001"}},
+            {"id": "a/b:batch", "name": "B batch", "pricing": {}},
+            {"id": "a/auto", "name": "Auto", "context_length": null, "pricing": {"prompt": "-1", "completion": "-1"}},
+        ]})))
+        .mount(&server)
+        .await;
+    let models = client(&server).text_models().await.unwrap();
+    assert_eq!(models.len(), 2);
+    assert!((models[0].output_price.unwrap() - 10.0).abs() < 1e-9);
+    assert_eq!(models[1].input_price, None);
+}
+
+#[tokio::test]
+async fn checks_a_key() {
+    let server = MockServer::start().await;
+    Mock::given(path("/key"))
+        .and(header("authorization", "Bearer good"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(
+            json!({"data": {"label": "sk-or-v1-abc...123", "usage": 1.5, "limit_remaining": null}}),
+        ))
+        .mount(&server)
+        .await;
+    Mock::given(path("/key"))
+        .respond_with(
+            ResponseTemplate::new(401)
+                .set_body_json(json!({"error": {"code": 401, "message": "nope"}})),
+        )
+        .with_priority(10)
+        .mount(&server)
+        .await;
+    let client = client(&server);
+    assert_eq!(client.check_key(" good ").await.unwrap().usage, 1.5);
+    assert!(matches!(client.check_key("bad").await, Err(Error::Unauthorized)));
+}
+
+/// Talks to the real, public catalogues. Run with `cargo test -- --ignored`.
+#[tokio::test]
+#[ignore = "needs network access"]
+async fn live_catalogues_match_the_parser() {
+    let client = OpenRouter::new(Arc::new(Key(None))).unwrap();
+    let (text, images) = tokio::join!(client.text_models(), client.image_models());
+    let (text, images) = (text.unwrap(), images.unwrap());
+    let defaults = bookmark_core::settings::AiSettings::default();
+    assert!(text.iter().any(|m| m.id == defaults.text_model), "default text model is gone");
+    assert!(images.iter().any(|m| m.id == defaults.image_model), "default image model is gone");
+}

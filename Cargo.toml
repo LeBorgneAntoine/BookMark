@@ -1,0 +1,61 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+repository = "https://github.com/LeBorgneAntoine/BookMark"
+publish = false
+
+[workspace.dependencies]
+bookmark-core = { path = "crates/bookmark-core" }
+bookmark-storage = { path = "crates/bookmark-storage" }
+bookmark-openrouter = { path = "crates/bookmark-openrouter" }
+bookmark-agent = { path = "crates/bookmark-agent" }
+bookmark-typeset = { path = "crates/bookmark-typeset" }
+bookmark-ui = { path = "crates/bookmark-ui" }
+bookmark-update = { path = "crates/bookmark-update" }
+
+gpui = "0.3"
+gpui_platform = "0.3"
+gpui-base = "1.1"
+gpui-component = "1.1"
+gpui-kit-assets = "1.1"
+
+async-trait = "0.1"
+base64 = "0.22"
+futures-util = "0.3"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
+include_dir = "0.7"
+jiff = { version = "0.2", features = ["serde"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "stream", "rustls-tls", "http2"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+serde_yaml_ng = "0.10"
+tempfile = "3"
+thiserror = "2"
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "sync", "time"] }
+tokio-util = "0.7"
+tracing = "0.1"
+tracing-appender = "0.2"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+uuid = { version = "1", features = ["v4"] }
+wiremock = "0.6"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+unwrap_used = "warn"
+
+# Text layout and rendering are unusable without optimisation, even while developing.
+[profile.dev.package."*"]
+opt-level = 2
+
+[profile.release]
+codegen-units = 1
+lto = "thin"
+strip = true

@@ -1,0 +1,7 @@
+target/
+dist/
+*.log
+.env*
+*.key
+*.key.pub
+.claude/settings.local.json

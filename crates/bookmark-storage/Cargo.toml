@@ -1,0 +1,19 @@
+[package]
+name = "bookmark-storage"
+description = "Stores books, settings and secrets on this computer."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+bookmark-core.workspace = true
+keyring = { version = "3", features = ["windows-native", "apple-native", "sync-secret-service"] }
+serde.workspace = true
+serde_json.workspace = true
+tempfile.workspace = true
+tracing.workspace = true

@@ -1,0 +1,27 @@
+[package]
+name = "bookmark-agent"
+description = "The writing agent: skills, tools, prompts and the run loop."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+bookmark-core.workspace = true
+async-trait.workspace = true
+include_dir.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+serde_yaml_ng.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["test-util"] }
+bookmark-storage.workspace = true
+tempfile.workspace = true
