@@ -25,13 +25,13 @@ use bookmark_core::{
     conversation::ConversationEntry,
     id::{BookId, ChapterId, CheckpointId},
 };
-use bookmark_ui::{ActiveTokens as _, IconName, SidePanel, TopBar, icon_button};
+use bookmark_ui::{ActiveTokens as _, IconName, SidePanel, TopBar, icon_button, toggle_button};
 use gpui::{
     AppContext as _, Context, Entity, FocusHandle, Focusable, IntoElement, ParentElement as _,
     PathPromptOptions, Render, SharedString, Styled as _, Subscription, Task, Window, div, px,
 };
 use gpui_component::{
-    Disableable as _, Icon, Selectable as _, h_flex,
+    Disableable as _, Icon, h_flex,
     input::{InputEvent, TextareaState},
     menu::{DropdownMenu as _, PopupMenuItem},
     v_flex,
@@ -655,30 +655,32 @@ impl BookView {
             icon_button("back", IconName::Library, tr!("shell.library"))
                 .on_click(|_, window, cx| navigate(Destination::Library, window, cx)),
         )
-        .left(
-            icon_button("contents", IconName::PanelLeft, tr!("contents.title"))
-                .selected(self.contents_open)
-                .on_click(cx.listener(|this, _, _, cx| {
+        .left(toggle_button(
+            icon_button("contents", IconName::PanelLeft, tr!("contents.title")).on_click(
+                cx.listener(|this, _, _, cx| {
                     this.contents_open = !this.contents_open;
                     cx.notify();
-                })),
-        )
-        .right(
+                }),
+            ),
+            self.contents_open,
+        ))
+        .right(toggle_button(
             icon_button("manuscript", IconName::SquarePen, tr!("book.manuscript"))
-                .selected(self.manuscript.is_some())
                 .disabled(running)
                 .on_click(cx.listener(|this, _, window, cx| this.toggle_manuscript(window, cx))),
-        )
+            self.manuscript.is_some(),
+        ))
         .right(menu)
-        .right(
-            icon_button("context", IconName::PanelRight, tr!("context.title"))
-                .selected(self.context_open)
-                .on_click(cx.listener(|this, _, _, cx| {
+        .right(toggle_button(
+            icon_button("context", IconName::PanelRight, tr!("context.title")).on_click(
+                cx.listener(|this, _, _, cx| {
                     this.context_open = !this.context_open;
                     session::remember_context(this.context_open, cx);
                     cx.notify();
-                })),
-        )
+                }),
+            ),
+            self.context_open,
+        ))
     }
 
     pub fn title(&self) -> SharedString {

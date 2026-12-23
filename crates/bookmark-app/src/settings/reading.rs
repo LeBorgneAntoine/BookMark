@@ -1,16 +1,15 @@
 use bookmark_core::settings::{Margins, PageTurn, Paper, ParagraphStyle, TurnSpeed};
 use bookmark_typeset::{BookFont, NoImages, Opening, PAGE_HEIGHT, PAGE_WIDTH, Side};
-use bookmark_ui::{Choice, ChoiceState, IconName, Row, Section, choose, icon_button};
+use bookmark_ui::{
+    Choice, ChoiceState, Dropdown, IconName, Row, Section, Toggle, choose, icon_button,
+};
 use gpui::{
     AnyElement, App, Context, Entity, IntoElement, ParentElement as _, SharedString, Styled as _,
     Window, div, img, prelude::FluentBuilder as _, px,
 };
-use gpui_component::{Disableable as _, Sizable as _, h_flex, select::Select, v_flex};
+use gpui_component::{Disableable as _, Sizable as _, h_flex, v_flex};
 
-use super::{
-    SettingsView,
-    appearance::{pick, toggle},
-};
+use super::{SettingsView, appearance::pick};
 use crate::{
     preferences::{change, page_look, page_style, settings},
     press::texture,
@@ -128,49 +127,49 @@ impl SettingsView {
             .overflow_hidden()
             .shadow_xl()
             .when_some(self.preview.clone(), |this, image| this.child(img(image).size_full()));
-        let text = Section::new(tr!("reading.text"))
-            .child(
-                Row::new(tr!("reading.font"))
-                    .child(div().w(px(220.0)).child(Select::new(&self.font))),
-            )
-            .child(Row::new(tr!("reading.size")).child(stepper(
-                "size",
-                tr!("reading.size"),
-                current.font_size.to_string(),
-                (current.font_size, 1, 12, 26),
-                |value, cx| change(cx, |settings| settings.book.font_size = value),
-            )))
-            .child(Row::new(tr!("reading.line_height")).child(stepper(
-                "line-height",
-                tr!("reading.line_height"),
-                format!("{:.2}", current.line_height as f32 / 100.0),
-                (current.line_height, 5, 120, 220),
-                |value, cx| change(cx, |settings| settings.book.line_height = value),
-            )))
-            .child(Row::new(tr!("reading.paragraphs")).child(pick(
-                "paragraphs",
-                paragraphs,
-                current.paragraph_style,
-                |value, cx| change(cx, |settings| settings.book.paragraph_style = value),
-            )))
-            .child(Row::new(tr!("reading.justify")).child(toggle(
-                "justify",
-                tr!("reading.justify"),
-                current.justify,
-                |value, cx| change(cx, |settings| settings.book.justify = value),
-            )))
-            .child(Row::new(tr!("reading.hyphenate")).child(toggle(
-                "hyphenate",
-                tr!("reading.hyphenate"),
-                current.hyphenate,
-                |value, cx| change(cx, |settings| settings.book.hyphenate = value),
-            )))
-            .child(Row::new(tr!("reading.drop_caps")).child(toggle(
-                "drop-caps",
-                tr!("reading.drop_caps"),
-                current.drop_caps,
-                |value, cx| change(cx, |settings| settings.book.drop_caps = value),
-            )));
+        let text =
+            Section::new(tr!("reading.text"))
+                .child(Row::new(tr!("reading.font")).child(
+                    div().w(px(220.0)).child(Dropdown::new(&self.font, tr!("reading.font"))),
+                ))
+                .child(Row::new(tr!("reading.size")).child(stepper(
+                    "size",
+                    tr!("reading.size"),
+                    current.font_size.to_string(),
+                    (current.font_size, 1, 12, 26),
+                    |value, cx| change(cx, |settings| settings.book.font_size = value),
+                )))
+                .child(Row::new(tr!("reading.line_height")).child(stepper(
+                    "line-height",
+                    tr!("reading.line_height"),
+                    format!("{:.2}", current.line_height as f32 / 100.0),
+                    (current.line_height, 5, 120, 220),
+                    |value, cx| change(cx, |settings| settings.book.line_height = value),
+                )))
+                .child(Row::new(tr!("reading.paragraphs")).child(pick(
+                    "paragraphs",
+                    paragraphs,
+                    current.paragraph_style,
+                    |value, cx| change(cx, |settings| settings.book.paragraph_style = value),
+                )))
+                .child(Row::new(tr!("reading.justify")).child(Toggle::new(
+                    "justify",
+                    tr!("reading.justify"),
+                    current.justify,
+                    |value, _, cx| change(cx, |settings| settings.book.justify = value),
+                )))
+                .child(Row::new(tr!("reading.hyphenate")).child(Toggle::new(
+                    "hyphenate",
+                    tr!("reading.hyphenate"),
+                    current.hyphenate,
+                    |value, _, cx| change(cx, |settings| settings.book.hyphenate = value),
+                )))
+                .child(Row::new(tr!("reading.drop_caps")).child(Toggle::new(
+                    "drop-caps",
+                    tr!("reading.drop_caps"),
+                    current.drop_caps,
+                    |value, _, cx| change(cx, |settings| settings.book.drop_caps = value),
+                )));
         let page = Section::new(tr!("reading.page"))
             .child(Row::new(tr!("reading.paper")).child(pick(
                 "paper",
@@ -199,12 +198,14 @@ impl SettingsView {
                     |value, cx| change(cx, |settings| settings.book.turn_speed = value),
                 )))
             })
-            .child(Row::new(tr!("reading.follow")).hint(tr!("reading.follow_hint")).child(toggle(
-                "follow",
-                tr!("reading.follow"),
-                current.follow_writing,
-                |value, cx| change(cx, |settings| settings.book.follow_writing = value),
-            )));
+            .child(Row::new(tr!("reading.follow")).hint(tr!("reading.follow_hint")).child(
+                Toggle::new(
+                    "follow",
+                    tr!("reading.follow"),
+                    current.follow_writing,
+                    |value, _, cx| change(cx, |settings| settings.book.follow_writing = value),
+                ),
+            ));
         v_flex().gap_6().child(preview).child(text).child(page).child(turning).into_any_element()
     }
 }

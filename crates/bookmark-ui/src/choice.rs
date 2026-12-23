@@ -1,9 +1,14 @@
-use gpui::{App, AppContext as _, Entity, SharedString, Window};
+use gpui::{
+    App, AppContext as _, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
+    RenderOnce, SharedString, Styled as _, Window, div, px,
+};
 use gpui_component::{
     IndexPath,
     searchable_list::{SearchableListItem, SearchableVec},
-    select::{SelectEvent, SelectState},
+    select::{Select, SelectEvent, SelectState},
 };
+
+use crate::ActiveTokens as _;
 
 /// An entry of a drop-down list.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -51,4 +56,26 @@ pub fn choose(
         let row = Some(IndexPath::default().row(row));
         SelectState::new(SearchableVec::new(choices), row, window, cx).searchable(searchable)
     })
+}
+
+/// A drop-down list. Its label is only read by screen readers.
+#[derive(IntoElement)]
+pub struct Dropdown {
+    state: Entity<ChoiceState>,
+    label: SharedString,
+}
+
+impl Dropdown {
+    pub fn new(state: &Entity<ChoiceState>, label: impl Into<SharedString>) -> Self {
+        Self { state: state.clone(), label: label.into() }
+    }
+}
+
+impl RenderOnce for Dropdown {
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        let t = cx.tokens();
+        div().w_full().rounded(px(8.0)).bg(t.hover).hover(|this| this.bg(t.active)).child(
+            Select::new(&self.state).bg(gpui::transparent_black()).accessibility_label(self.label),
+        )
+    }
 }

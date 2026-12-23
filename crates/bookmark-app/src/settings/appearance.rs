@@ -1,9 +1,9 @@
 use bookmark_core::settings::{Accent, Theme};
-use bookmark_ui::{ActiveTokens as _, Row, Section, Segmented, Swatch};
+use bookmark_ui::{ActiveTokens as _, Row, Section, Segmented, Swatch, Toggle};
 use gpui::{
     AnyElement, App, Context, IntoElement, ParentElement as _, SharedString, Styled as _, px,
 };
-use gpui_component::{h_flex, switch::Switch, v_flex};
+use gpui_component::{h_flex, v_flex};
 
 use super::SettingsView;
 use crate::{
@@ -21,18 +21,6 @@ pub(super) fn pick<T: Copy + PartialEq + 'static>(
     let (values, names): (Vec<T>, Vec<SharedString>) = values.into_iter().unzip();
     let selected = values.iter().position(|value| *value == current).unwrap_or(0);
     Segmented::new(id, names, selected, move |index, _, cx| store(values[index], cx))
-}
-
-pub(super) fn toggle(
-    id: &'static str,
-    label: SharedString,
-    checked: bool,
-    store: impl Fn(bool, &mut App) + 'static,
-) -> Switch {
-    Switch::new(id)
-        .checked(checked)
-        .accessibility_label(label)
-        .on_change(move |checked, _, cx| store(*checked, cx))
 }
 
 impl SettingsView {
@@ -88,11 +76,11 @@ impl SettingsView {
                     .child(
                         Row::new(tr!("appearance.reduce_motion"))
                             .hint(tr!("appearance.reduce_motion_hint"))
-                            .child(toggle(
+                            .child(Toggle::new(
                                 "reduce-motion",
                                 tr!("appearance.reduce_motion"),
                                 current.reduce_motion,
-                                |value, cx| {
+                                |value, _, cx| {
                                     change(cx, |s| s.appearance.reduce_motion = value);
                                 },
                             )),

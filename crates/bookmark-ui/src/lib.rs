@@ -13,7 +13,7 @@ pub mod motion;
 pub mod theme;
 mod window;
 
-pub use choice::{Choice, ChoiceEvent, ChoiceState, choose};
+pub use choice::{Choice, ChoiceEvent, ChoiceState, Dropdown, choose};
 pub use controls::*;
 pub use gpui_kit_assets::IconName;
 pub use icons::Icons;

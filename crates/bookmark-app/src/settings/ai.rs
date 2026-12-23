@@ -2,7 +2,8 @@ use std::sync::Arc;
 
 use bookmark_core::{Error, ai::ModelInfo};
 use bookmark_ui::{
-    ActiveTokens as _, Choice, ChoiceEvent, ChoiceState, IconName, Row, Section, Segmented, choose,
+    ActiveTokens as _, Choice, ChoiceEvent, ChoiceState, Dropdown, IconName, Row, Section,
+    Segmented, choose,
 };
 use gpui::{
     AnyElement, Context, Entity, IntoElement, ParentElement as _, SharedString, Styled as _,
@@ -13,7 +14,6 @@ use gpui_component::{
     button::{Button, ButtonVariants as _},
     h_flex,
     input::{Input, Textarea},
-    select::Select,
     slider::Slider,
     spinner::Spinner,
     v_flex,
@@ -271,13 +271,13 @@ impl SettingsView {
                 Row::new(tr!("ai.text_model"))
                     .hint(price(&self.text_models, &current.text_model))
                     .stacked()
-                    .child(Select::new(&self.text_model)),
+                    .child(Dropdown::new(&self.text_model, tr!("ai.text_model"))),
             )
             .child(
                 Row::new(tr!("ai.image_model"))
                     .hint(price(&self.image_models, &current.image_model))
                     .stacked()
-                    .child(Select::new(&self.image_model)),
+                    .child(Dropdown::new(&self.image_model, tr!("ai.image_model"))),
             )
             .when(failed, |this| {
                 this.child(

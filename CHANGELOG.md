@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.2
+
+- The buttons of the title bar work again: Settings, Back, the panels, the update button, and Minimise, Maximise and Close
+- Minimise, Maximise and Close also work while a dialog is open
+- Switches, lists and the buttons of open panels react to the mouse
+- Screen readers are told which option is selected and what each list is for
+
 ## 0.1.1
 
 - Settings › Skills shows which of your own skills cannot be used, and what their file must contain

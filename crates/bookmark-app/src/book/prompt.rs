@@ -1,12 +1,12 @@
 //! The prompt at the bottom of the book.
 
-use bookmark_ui::{ActiveTokens as _, IconName, icon_button};
+use bookmark_ui::{ActiveTokens as _, IconName, icon_button, toggle_button};
 use gpui::{
     Context, InteractiveElement as _, IntoElement, ParentElement as _, SharedString, Styled as _,
     Window, div, prelude::FluentBuilder as _, px, rems,
 };
 use gpui_component::{
-    Disableable as _, Icon, Selectable as _, Sizable as _,
+    Disableable as _, Icon, Sizable as _,
     button::{Button, ButtonRounded, ButtonVariants as _},
     h_flex,
     input::Textarea,
@@ -93,14 +93,16 @@ impl BookView {
             .label(model_name(&settings(cx).ai.text_model))
             .tooltip(tr!("prompt.model"))
             .on_click(|_, window, cx| navigate(Destination::Settings(Page::Ai), window, cx));
-        let talk = icon_button("talk", IconName::MessagesSquare, tr!("talk.title"))
-            .small()
-            .selected(self.talk_open)
-            .on_click(cx.listener(|this, _, _, cx| {
-                this.talk_open = !this.talk_open;
-                this.talk_scroll.scroll_to_bottom();
-                cx.notify();
-            }));
+        let talk = toggle_button(
+            icon_button("talk", IconName::MessagesSquare, tr!("talk.title")).small().on_click(
+                cx.listener(|this, _, _, cx| {
+                    this.talk_open = !this.talk_open;
+                    this.talk_scroll.scroll_to_bottom();
+                    cx.notify();
+                }),
+            ),
+            self.talk_open,
+        );
         let action = if running {
             Button::new("stop")
                 .small()

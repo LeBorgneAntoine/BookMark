@@ -6,6 +6,8 @@ use directories::{ProjectDirs, UserDirs};
 /// Overrides every folder below. Used by development and automated tests.
 const DATA_DIR_VARIABLE: &str = "BOOKMARK_DATA_DIR";
 
+const SECRETS: &str = if cfg!(debug_assertions) { "BookMark (development)" } else { "BookMark" };
+
 pub struct Paths {
     /// Books live in the author's documents: they belong to the author, and uninstalling
     /// the application must not touch them.
@@ -14,6 +16,8 @@ pub struct Paths {
     /// Settings, session and the single-instance lock.
     pub config: PathBuf,
     pub logs: PathBuf,
+    /// The name the API key is kept under. A separate data folder never shares the real key.
+    pub secrets: &'static str,
 }
 
 impl Paths {
@@ -24,6 +28,7 @@ impl Paths {
                 skills: root.join("Skills"),
                 logs: root.join("logs"),
                 config: root,
+                secrets: "BookMark (separate data)",
             });
         }
         let missing = || Error::Storage("this account has no home folder".into());
@@ -35,6 +40,7 @@ impl Paths {
             skills: documents.join("Skills"),
             config: project.config_dir().to_owned(),
             logs: project.data_dir().join("logs"),
+            secrets: SECRETS,
         })
     }
 }

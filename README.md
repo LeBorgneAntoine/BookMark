@@ -33,7 +33,7 @@ BookMark tells you when a new version exists and installs it when you agree. Upd
 
 ## Your data
 
-Books are plain JSON and Markdown files in `Documents\BookMark`. They stay on your computer, except for what a request to the AI needs, which goes to OpenRouter and to the model you chose. The key is kept in the Windows credential manager. There is no telemetry.
+Books are plain JSON and Markdown files in `Documents\BookMark`. BookMark sends them nowhere, except for what a request to the AI needs, which goes to OpenRouter and to the model you chose. If OneDrive backs up your Documents folder, it backs up your books too. The key is kept in the Windows credential manager. There is no telemetry.
 
 ## Keyboard
 

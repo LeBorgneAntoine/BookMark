@@ -7,9 +7,11 @@ use gpui::{
     prelude::FluentBuilder as _, px, rems,
 };
 use gpui_component::{
-    Icon, Sizable as _,
+    Icon, Selectable as _, Sizable as _,
     button::{Button, ButtonVariants as _},
-    h_flex, v_flex,
+    h_flex,
+    switch::Switch,
+    v_flex,
 };
 
 use crate::{ActiveTokens as _, IconName, motion};
@@ -22,6 +24,12 @@ pub fn icon_button(
 ) -> Button {
     let label = label.into();
     Button::new(id).ghost().icon(Icon::new(icon)).tooltip(label.clone()).accessibility_label(label)
+}
+
+/// A button that shows or hides something, and stays lit while `on`. A lit [`Button`] ignores the
+/// mouse, so the answer comes from around it.
+pub fn toggle_button(button: Button, on: bool) -> impl IntoElement {
+    div().hover(|this| if on { this.opacity(0.7) } else { this }).child(button.selected(on))
 }
 
 /// A panel attached to a side of the window, sliding open and closed. The content keeps its
@@ -141,6 +149,7 @@ impl RenderOnce for Segmented {
                     .role(gpui::Role::RadioButton)
                     .aria_label(label.clone())
                     .aria_selected(selected)
+                    .aria_toggled(selected.into())
                     .tab_index(0)
                     .w(width)
                     .h_full()
@@ -194,6 +203,7 @@ impl RenderOnce for Swatch {
             .role(gpui::Role::RadioButton)
             .aria_label(self.label)
             .aria_selected(self.selected)
+            .aria_toggled(self.selected.into())
             .tab_index(0)
             .p(px(3.0))
             .rounded_full()
@@ -335,4 +345,40 @@ pub fn empty_state(
         .child(Icon::new(icon).large().text_color(t.faint).mb_1())
         .child(div().font_weight(FontWeight::MEDIUM).child(title.into()))
         .child(div().text_size(rems(0.9)).text_color(t.soft).child(hint.into()))
+}
+
+type ChangeHandler = Box<dyn Fn(bool, &mut Window, &mut App)>;
+
+/// An on/off switch. Its label is only read by screen readers.
+#[derive(IntoElement)]
+pub struct Toggle {
+    id: ElementId,
+    label: SharedString,
+    checked: bool,
+    on_change: ChangeHandler,
+}
+
+impl Toggle {
+    pub fn new(
+        id: impl Into<ElementId>,
+        label: impl Into<SharedString>,
+        checked: bool,
+        on_change: impl Fn(bool, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        Self { id: id.into(), label: label.into(), checked, on_change: Box::new(on_change) }
+    }
+}
+
+impl RenderOnce for Toggle {
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        let t = cx.tokens();
+        let on_change = self.on_change;
+        // A halo answers the mouse, whatever the colour of the track.
+        div().p(px(4.0)).m(px(-4.0)).rounded_full().hover(|this| this.bg(t.active)).child(
+            Switch::new(self.id)
+                .checked(self.checked)
+                .accessibility_label(self.label)
+                .on_change(move |checked, window, cx| on_change(*checked, window, cx)),
+        )
+    }
 }

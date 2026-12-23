@@ -1,4 +1,4 @@
-use bookmark_ui::{ActiveTokens as _, IconName, Row, Section};
+use bookmark_ui::{ActiveTokens as _, IconName, Row, Section, Toggle};
 use gpui::{
     AnyElement, Context, IntoElement, ParentElement as _, Styled as _, div,
     prelude::FluentBuilder as _, px, relative, rems,
@@ -10,7 +10,7 @@ use gpui_component::{
     v_flex,
 };
 
-use super::{SettingsView, appearance::toggle};
+use super::SettingsView;
 use crate::{
     preferences::{change, settings},
     services::services,
@@ -86,11 +86,13 @@ impl SettingsView {
                 },
             )
             .child(Row::new(tr!("about.automatic")).hint(tr!("about.automatic_hint")).child(
-                toggle(
+                Toggle::new(
                     "check-for-updates",
                     tr!("about.automatic"),
                     settings(cx).general.check_for_updates,
-                    |value, cx| change(cx, |settings| settings.general.check_for_updates = value),
+                    |value, _, cx| {
+                        change(cx, |settings| settings.general.check_for_updates = value)
+                    },
                 ),
             ));
         let paths = &services(cx).paths;

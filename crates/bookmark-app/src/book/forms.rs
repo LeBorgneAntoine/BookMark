@@ -7,7 +7,9 @@ use bookmark_core::{
     id::{BookId, ChapterId, ContextId},
 };
 use bookmark_typeset::PALETTES;
-use bookmark_ui::{ActiveTokens as _, Choice, ChoiceState, IconName, Swatch, caption, choose};
+use bookmark_ui::{
+    ActiveTokens as _, Choice, ChoiceState, Dropdown, IconName, Swatch, Toggle, caption, choose,
+};
 use gpui::{
     AppContext as _, Context, Entity, EventEmitter, InteractiveElement as _, IntoElement,
     ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _, Window,
@@ -18,8 +20,6 @@ use gpui_component::{
     button::{Button, ButtonVariants as _},
     h_flex,
     input::{Input, InputState, Textarea, TextareaState},
-    select::Select,
-    switch::Switch,
     v_flex,
 };
 
@@ -200,7 +200,12 @@ impl Render for BookForm {
                     .child(field(tr!("form.author"), Input::new(&self.author), cx).flex_1())
                     .child(field(tr!("form.genre"), Input::new(&self.genre), cx).flex_1())
                     .child(
-                        field(tr!("form.language"), Select::new(&self.language), cx).w(px(140.0)),
+                        field(
+                            tr!("form.language"),
+                            Dropdown::new(&self.language, tr!("form.language")),
+                            cx,
+                        )
+                        .w(px(140.0)),
                     ),
             )
             .child(field(tr!("form.synopsis"), Textarea::new(&self.synopsis), cx))
@@ -408,7 +413,7 @@ impl Render for ContextForm {
                 .id(("related", index))
                 .role(gpui::Role::CheckBox)
                 .aria_label(name.clone())
-                .aria_selected(linked)
+                .aria_toggled(linked.into())
                 .gap_1()
                 .px_2()
                 .py(px(3.0))
@@ -461,15 +466,15 @@ impl Render for ContextForm {
                                 .child(tr!("context.pinned_hint")),
                         ),
                     )
-                    .child(
-                        Switch::new("pinned")
-                            .checked(self.pinned)
-                            .accessibility_label(tr!("context.pinned"))
-                            .on_change(cx.listener(|this, pinned: &bool, _, cx| {
-                                this.pinned = *pinned;
-                                cx.notify();
-                            })),
-                    ),
+                    .child(Toggle::new(
+                        "pinned",
+                        tr!("context.pinned"),
+                        self.pinned,
+                        cx.processor(|this, pinned, _, cx| {
+                            this.pinned = pinned;
+                            cx.notify();
+                        }),
+                    )),
             )
     }
 }

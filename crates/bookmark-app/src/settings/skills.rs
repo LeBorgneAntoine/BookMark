@@ -1,6 +1,6 @@
-use bookmark_ui::{ActiveTokens as _, IconName, Row, Section};
+use bookmark_ui::{ActiveTokens as _, IconName, Row, Section, Toggle};
 use gpui::{AnyElement, Context, IntoElement, ParentElement as _, Styled as _, div};
-use gpui_component::{Icon, button::Button, h_flex, switch::Switch, v_flex};
+use gpui_component::{Icon, button::Button, h_flex, v_flex};
 
 use super::SettingsView;
 use crate::{
@@ -31,20 +31,20 @@ impl SettingsView {
                     } else {
                         text.into_owned()
                     };
-                    Row::new(skill_name(&name)).hint(about).child(
-                        Switch::new(("skill", index))
-                            .checked(!disabled.contains(&name))
-                            .accessibility_label(skill_name(&name))
-                            .on_change(move |enabled, _, cx| {
-                                let (name, enabled) = (name.clone(), *enabled);
-                                change(cx, |settings| {
-                                    settings.ai.disabled_skills.retain(|other| *other != name);
-                                    if !enabled {
-                                        settings.ai.disabled_skills.push(name);
-                                    }
-                                });
-                            }),
-                    )
+                    Row::new(skill_name(&name)).hint(about).child(Toggle::new(
+                        ("skill", index),
+                        skill_name(&name),
+                        !disabled.contains(&name),
+                        move |enabled, _, cx| {
+                            let name = name.clone();
+                            change(cx, |settings| {
+                                settings.ai.disabled_skills.retain(|other| *other != name);
+                                if !enabled {
+                                    settings.ai.disabled_skills.push(name);
+                                }
+                            });
+                        },
+                    ))
                 })
                 .collect();
             (!rows.is_empty()).then(|| Section::new(title).children(rows))

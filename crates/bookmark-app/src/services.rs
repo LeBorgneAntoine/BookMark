@@ -21,9 +21,6 @@ use tokio_util::sync::CancellationToken;
 
 use crate::{paths::Paths, press::Press};
 
-const SECRET_SERVICE: &str =
-    if cfg!(debug_assertions) { "BookMark (development)" } else { "BookMark" };
-
 pub struct Services {
     pub library: Arc<Library>,
     pub settings: Arc<dyn SettingsStore>,
@@ -58,7 +55,7 @@ impl Services {
             .build()
             .map_err(Error::storage)?;
         let library = Arc::new(Library::new(Arc::new(FileBookStore::new(&paths.library)?)));
-        let secrets: Arc<dyn SecretStore> = Arc::new(KeyringSecretStore::new(SECRET_SERVICE));
+        let secrets: Arc<dyn SecretStore> = Arc::new(KeyringSecretStore::new(paths.secrets));
         let openrouter = Arc::new(openrouter(secrets.clone())?);
         Ok(Self {
             agent: Agent::new(library.clone(), openrouter.clone(), openrouter.clone()),
