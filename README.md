@@ -8,7 +8,7 @@ You describe the story. The AI plans it, writes it chapter by chapter into a boo
 
 ## Install
 
-Download the latest `BookMark_…-setup.exe` from the [releases](https://github.com/LeBorgneAntoine/BookMark/releases/latest) and run it. It needs Windows 10 or later and no administrator rights.
+Download the latest `bookmark_…-setup.exe` from the [releases](https://github.com/LeBorgneAntoine/BookMark/releases/latest) and run it. It needs Windows 10 or later and no administrator rights.
 
 The installer has no Windows code-signing certificate, so SmartScreen may show "Windows protected your PC". Choose **More info**, then **Run anyway**.
 

@@ -59,7 +59,7 @@ icons = ["../../assets/icon/icon.ico", "../../assets/icon/icon.png"]
 resources = [{ src = "../../assets/fonts/OFL-*.txt", target = "licenses" }]
 
 [package.metadata.packager.nsis]
-install-mode = "currentUser"
+installer-mode = "currentUser"
 installer-icon = "../../assets/icon/icon.ico"
 languages = ["English", "French"]
 # Offered as an option when uninstalling. Books are in the author's documents and stay.
