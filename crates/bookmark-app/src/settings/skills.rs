@@ -14,9 +14,9 @@ impl SettingsView {
     pub(super) fn skills(&self, cx: &mut Context<Self>) -> AnyElement {
         let soft = cx.tokens().soft;
         let disabled = settings(cx).ai.disabled_skills.clone();
+        let infos = self.skills.infos();
         let group = |title, built_in: bool| {
-            let rows: Vec<_> = self
-                .skills
+            let rows: Vec<_> = infos
                 .iter()
                 .enumerate()
                 .filter(|(_, skill)| skill.built_in == built_in)
@@ -54,6 +54,13 @@ impl SettingsView {
             .child(div().text_color(soft).child(tr!("skill_page.about")))
             .children(group(tr!("skill_page.built_in"), true))
             .children(group(tr!("skill_page.yours"), false))
+            .children((!self.skills.unreadable().is_empty()).then(|| {
+                Section::new(tr!("skill_page.unreadable")).children(
+                    self.skills.unreadable().iter().map(|folder| {
+                        Row::new(folder.clone()).hint(tr!("skill_page.unreadable_hint"))
+                    }),
+                )
+            }))
             .child(
                 Section::new(tr!("skill_page.add")).child(
                     Row::new(tr!("skill_page.folder")).hint(tr!("skill_page.folder_hint")).child(
@@ -64,7 +71,7 @@ impl SettingsView {
                                     .icon(Icon::new(IconName::RefreshCw))
                                     .label(tr!("skill_page.reload"))
                                     .on_click(cx.listener(|this, _, _, cx| {
-                                        this.skills = services(cx).skills().infos();
+                                        this.skills = services(cx).skills();
                                         cx.notify();
                                     })),
                             )

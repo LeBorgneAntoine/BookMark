@@ -261,6 +261,8 @@ skill_page:
   about: "Skills teach the AI how to do one thing well. It picks the right one for each request, or you choose it next to the prompt."
   built_in: Included
   yours: Yours
+  unreadable: Not usable
+  unreadable_hint: "SKILL.md must start with a name and a description between two --- lines, then give the instructions."
   add: Add your own
   folder: Skills folder
   folder_hint: "One folder per skill, with a SKILL.md file: a name, a description, then the instructions."

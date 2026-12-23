@@ -107,7 +107,7 @@ pub struct SettingsView {
     instructions: Entity<TextareaState>,
     image_style: Entity<TextareaState>,
 
-    skills: Vec<bookmark_agent::SkillInfo>,
+    skills: bookmark_agent::SkillRegistry,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -202,7 +202,7 @@ impl SettingsView {
             temperature,
             instructions,
             image_style,
-            skills: crate::services::services(cx).skills().infos(),
+            skills: crate::services::services(cx).skills(),
             _subscriptions: subscriptions,
         };
         view.watch_models(window, cx);

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.1
+
+- Settings › Skills shows which of your own skills cannot be used, and what their file must contain
+
 ## 0.1.0
 
 The first version.

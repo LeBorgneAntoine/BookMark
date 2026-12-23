@@ -261,6 +261,8 @@ skill_page:
   about: "Les compétences apprennent à l’IA à bien faire une chose. Elle choisit la bonne pour chaque demande, ou vous la choisissez à côté du message."
   built_in: Fournies
   yours: Les vôtres
+  unreadable: Inutilisables
+  unreadable_hint: "SKILL.md doit commencer par un nom et une description entre deux lignes ---, puis donner les consignes."
   add: Ajouter les vôtres
   folder: Dossier des compétences
   folder_hint: "Un dossier par compétence, avec un fichier SKILL.md : un nom, une description, puis les consignes."

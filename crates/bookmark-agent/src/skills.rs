@@ -61,41 +61,51 @@ impl Skill {
 #[derive(Debug, Clone, Default)]
 pub struct SkillRegistry {
     skills: Vec<Skill>,
+    unreadable: Vec<String>,
 }
 
 impl SkillRegistry {
-    /// Loads the built-in skills, then the user's. Invalid user skills are skipped.
+    /// Loads the built-in skills, then the user's. Invalid ones are listed in
+    /// [`unreadable`](Self::unreadable).
     pub fn load(user_dir: Option<&Path>) -> Self {
         let mut registry = Self::default();
         for dir in BUILT_IN.dirs() {
             let file = dir.get_file(dir.path().join(FILE_NAME));
             if let Some(source) = file.and_then(|f| f.contents_utf8()) {
-                registry.add_source(source, true);
+                registry.add_source(source, true, &dir.path().to_string_lossy());
             }
         }
         let folders = user_dir.and_then(|dir| fs::read_dir(dir).ok());
         for entry in folders.into_iter().flatten().flatten() {
             if let Ok(source) = fs::read_to_string(entry.path().join(FILE_NAME)) {
-                registry.add_source(&source, false);
+                registry.add_source(&source, false, &entry.file_name().to_string_lossy());
             }
         }
         registry.skills.sort_by(|a, b| a.name.cmp(&b.name));
         registry
     }
 
-    fn add_source(&mut self, source: &str, built_in: bool) {
+    fn add_source(&mut self, source: &str, built_in: bool, folder: &str) {
         match Skill::parse(source, built_in) {
             Ok(skill) => {
                 self.skills.retain(|s| s.name != skill.name);
                 self.skills.push(skill);
             }
-            Err(error) => tracing::warn!(%error, "skipping invalid skill"),
+            Err(error) => {
+                tracing::warn!(folder, %error, "skipping invalid skill");
+                self.unreadable.push(folder.to_owned());
+            }
         }
     }
 
     pub fn without(mut self, disabled: &[String]) -> Self {
         self.skills.retain(|skill| !disabled.contains(&skill.name));
         self
+    }
+
+    /// Folders of skills that could not be used. The log says why.
+    pub fn unreadable(&self) -> &[String] {
+        &self.unreadable
     }
 
     pub fn iter(&self) -> impl Iterator<Item = &Skill> {
@@ -146,6 +156,7 @@ mod tests {
         assert_eq!(registry.get("noir").unwrap().instructions, "Be terse.");
         assert_eq!(registry.get("illustrate").unwrap().instructions, "Ink only.");
         assert_eq!(registry.iter().count(), BUILT_IN.dirs().count() + 1);
+        assert_eq!(registry.unreadable(), ["broken"]);
         assert!(registry.without(&["noir".into()]).get("noir").is_none());
     }
 }
