@@ -18,15 +18,15 @@ BookMark tells you when a new version exists and installs it when you agree. Upd
 
 1. Get a key from [OpenRouter](https://openrouter.ai/keys) and paste it in **Settings › Artificial intelligence**. OpenRouter charges you for what you use, and BookMark shows the cost of each request.
 2. Choose a writer and an illustrator among OpenRouter's models.
-3. Create a book and tell the AI what story you want.
+3. Choose **New book** and write your idea, with characters if you have some. The AI fills in what you leave empty, writes the first pages and draws the cover.
 
 ## What it does
 
-- **A real book.** Two pages that curl under the mouse, justified and hyphenated text, drop caps, a table of contents.
+- **A real book.** Two pages of textured paper that curl under the mouse, justified and hyphenated text, drop caps, a table of contents.
 - **Writing you direct.** Select a passage to rewrite, expand, shorten or illustrate it. Double-click a paragraph to edit it yourself, or open the whole chapter as a manuscript. Everything the AI changes can be undone.
 - **Story memory.** Characters, places, relationships, events, objects, rules of the world and notes. The AI reads it before it writes, and adds to it.
-- **Skills.** Instructions that teach the AI how to plan, write, revise, illustrate or check continuity. Add your own as Markdown files: see [Writing skills](docs/SKILLS.md).
-- **Your look.** Three themes, accents, six typefaces, page colours, margins, text size, page-turn effects.
+- **Skills.** Instructions that teach the AI how to begin a book, hold a reader, plant a twist, write dialogue, polish, illustrate and more. They are lessons with steps and examples, so that small, cheap models can follow them. Add your own as Markdown files: see [Writing skills](docs/SKILLS.md).
+- **Your look.** Three themes, accents, six typefaces, paper colours and texture, margins, text size, page-turn effects.
 - **English and French**, and each book has its own language.
 
 ![A page turning](docs/images/turning.png)

@@ -1,5 +1,9 @@
 use async_trait::async_trait;
-use bookmark_core::{Error, Result, ai::ToolSpec, book::BookDetails};
+use bookmark_core::{
+    Error, Result,
+    ai::ToolSpec,
+    book::{BookDetails, Division},
+};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -265,6 +269,8 @@ struct BookArgs {
     genre: Option<String>,
     synopsis: Option<String>,
     style_guide: Option<String>,
+    language: Option<String>,
+    division: Option<Division>,
 }
 
 #[async_trait]
@@ -272,7 +278,7 @@ impl Tool for UpdateBook {
     fn spec(&self) -> ToolSpec {
         ToolSpec {
             name: "update_book",
-            description: "Change the title, genre, synopsis or style guide of the book. Give only the fields to change.",
+            description: "Change the title, genre, synopsis, style guide, language or division of the book. Give only the fields to change.",
             parameters: json!({
                 "type": "object",
                 "properties": {
@@ -280,6 +286,8 @@ impl Tool for UpdateBook {
                     "genre": {"type": "string"},
                     "synopsis": {"type": "string"},
                     "style_guide": {"type": "string", "description": "Point of view, tense, tone, rhythm, things to avoid"},
+                    "language": {"type": "string", "description": "Code of the language the book is written in, such as en or fr"},
+                    "division": {"type": "string", "enum": Division::ALL.map(Division::as_str), "description": "What the book is made of"},
                 },
             }),
         }
@@ -287,6 +295,12 @@ impl Tool for UpdateBook {
 
     async fn run(&self, context: &ToolContext<'_>, args: Value) -> Result<ToolOutput> {
         let args: BookArgs = parse(args)?;
+        if let Some(language) = &args.language {
+            let code = language.split('-').next().unwrap_or_default().trim();
+            if !(2..=3).contains(&code.len()) || !code.chars().all(|c| c.is_ascii_lowercase()) {
+                return Err(Error::Invalid("language must be a code such as en or fr".into()));
+            }
+        }
         let current = context.load_book()?.details;
         let details = BookDetails {
             title: args.title.unwrap_or(current.title),
@@ -294,7 +308,8 @@ impl Tool for UpdateBook {
             synopsis: args.synopsis.unwrap_or(current.synopsis),
             style_guide: args.style_guide.unwrap_or(current.style_guide),
             author: current.author,
-            language: current.language,
+            language: args.language.unwrap_or(current.language),
+            division: args.division.unwrap_or(current.division),
         };
         context.prepare_change()?;
         let book = context.library.update_details(context.book, details)?;

@@ -24,6 +24,7 @@ use crate::{events::Change, skills::SkillRegistry};
 
 pub const WRITE_CHAPTER: &str = "write_chapter";
 pub const APPEND_TO_CHAPTER: &str = "append_to_chapter";
+pub const CREATE_COVER: &str = "create_cover";
 
 #[async_trait]
 pub trait Tool: Send + Sync {
@@ -134,6 +135,8 @@ mod tests {
                 assert!(spec.parameters["properties"].get(name).is_some(), "{}.{name}", spec.name);
             }
         }
-        assert!(names.contains(WRITE_CHAPTER) && names.contains(APPEND_TO_CHAPTER));
+        for known in [WRITE_CHAPTER, APPEND_TO_CHAPTER, CREATE_COVER] {
+            assert!(names.contains(known));
+        }
     }
 }

@@ -2,7 +2,7 @@
 
 use bookmark_core::{
     Error, Library, Result,
-    book::{BookDetails, ChapterMeta, Cover},
+    book::{Book, BookDetails, ChapterMeta, Division},
     context::{ContextData, ContextEntry, ContextKind},
     id::{BookId, ChapterId, ContextId},
 };
@@ -26,7 +26,6 @@ use gpui_component::{
 use crate::{
     covers::cloth,
     dialogs::{Form, report},
-    preferences::settings,
     services::services,
     tr,
 };
@@ -38,7 +37,7 @@ pub fn field(label: SharedString, control: impl IntoElement, cx: &gpui::App) -> 
     v_flex().w_full().gap(px(5.0)).child(caption(label, cx)).child(control)
 }
 
-fn line(
+pub fn line(
     value: &str,
     placeholder: SharedString,
     window: &mut Window,
@@ -48,7 +47,7 @@ fn line(
     cx.new(|cx| InputState::new(window, cx).placeholder(placeholder).default_value(value))
 }
 
-fn area(
+pub fn area(
     value: &str,
     placeholder: SharedString,
     rows: (usize, usize),
@@ -81,11 +80,12 @@ const STORY_LANGUAGES: [(&str, &str); 12] = [
 ];
 
 pub struct BookForm {
-    book: Option<BookId>,
+    book: BookId,
     title: Entity<InputState>,
     author: Entity<InputState>,
     genre: Entity<InputState>,
     language: Entity<ChoiceState>,
+    division: Entity<ChoiceState>,
     synopsis: Entity<TextareaState>,
     style_guide: Entity<TextareaState>,
     palette: u8,
@@ -95,25 +95,12 @@ pub struct BookForm {
 impl EventEmitter<Saved<BookId>> for BookForm {}
 
 impl BookForm {
-    /// A form for an existing book, or a new one.
-    pub fn new(
-        existing: Option<(BookId, BookDetails, Cover)>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Self {
-        let (book, details, cover) = match existing {
-            Some((id, details, cover)) => (Some(id), details, cover),
-            None => {
-                let details = BookDetails {
-                    author: settings(cx).general.author_name.clone(),
-                    language: rust_i18n::locale().to_string(),
-                    ..Default::default()
-                };
-                let count = services(cx).library.books().map_or(0, |books| books.len());
-                let palette = (count % PALETTES.len()) as u8;
-                (None, details, Cover { image: None, palette })
-            }
-        };
+    pub fn new(book: &Book, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let Book { details, cover, .. } = book;
+        let divisions = Division::ALL
+            .map(|division| Choice::new(division.as_str(), division_name(division)))
+            .into_iter()
+            .collect();
         let languages =
             STORY_LANGUAGES.map(|(tag, name)| Choice::new(tag, name)).into_iter().collect();
         let title = line(&details.title, tr!("form.title_hint"), window, cx);
@@ -123,11 +110,12 @@ impl BookForm {
             author: line(&details.author, tr!("form.author_hint"), window, cx),
             genre: line(&details.genre, tr!("form.genre_hint"), window, cx),
             language: choose(languages, &details.language, false, window, cx),
+            division: choose(divisions, details.division.as_str(), false, window, cx),
             synopsis: area(&details.synopsis, tr!("form.synopsis_hint"), (3, 7), window, cx),
             style_guide: area(&details.style_guide, tr!("form.style_hint"), (2, 6), window, cx),
             palette: cover.palette,
             picture: cover.image.is_some(),
-            book,
+            book: book.id.clone(),
         }
     }
 
@@ -143,11 +131,14 @@ impl BookForm {
                 .read(cx)
                 .selected_value()
                 .map_or_else(|| "en".into(), ToString::to_string),
+            division: self
+                .division
+                .read(cx)
+                .selected_value()
+                .and_then(|name| Division::from_name(name))
+                .unwrap_or_default(),
         };
-        let book = match &self.book {
-            Some(id) => library.update_details(id, details)?,
-            None => library.create_book(details)?,
-        };
+        let book = library.update_details(&self.book, details)?;
         if book.cover.palette != self.palette {
             library.set_cover(&book.id, book.cover.image.clone(), Some(self.palette))?;
         }
@@ -162,7 +153,7 @@ impl Form for BookForm {
             report(&Error::Invalid("title".into()), window, cx);
             return false;
         }
-        if self.book.as_ref().is_some_and(|book| services(cx).is_busy(book)) {
+        if services(cx).is_busy(&self.book) {
             report(&Error::Busy, window, cx);
             return false;
         }
@@ -198,14 +189,27 @@ impl Render for BookForm {
                     .gap_3()
                     .items_start()
                     .child(field(tr!("form.author"), Input::new(&self.author), cx).flex_1())
-                    .child(field(tr!("form.genre"), Input::new(&self.genre), cx).flex_1())
+                    .child(field(tr!("form.genre"), Input::new(&self.genre), cx).flex_1()),
+            )
+            .child(
+                h_flex()
+                    .gap_3()
+                    .items_start()
+                    .child(
+                        field(
+                            tr!("form.division"),
+                            Dropdown::new(&self.division, tr!("form.division")),
+                            cx,
+                        )
+                        .flex_1(),
+                    )
                     .child(
                         field(
                             tr!("form.language"),
                             Dropdown::new(&self.language, tr!("form.language")),
                             cx,
                         )
-                        .w(px(140.0)),
+                        .flex_1(),
                     ),
             )
             .child(field(tr!("form.synopsis"), Textarea::new(&self.synopsis), cx))
@@ -223,6 +227,10 @@ impl Render for BookForm {
                 },
             ))
     }
+}
+
+fn division_name(division: Division) -> SharedString {
+    rust_i18n::t!(format!("form.divisions.{}", division.as_str())).into_owned().into()
 }
 
 pub struct ChapterForm {

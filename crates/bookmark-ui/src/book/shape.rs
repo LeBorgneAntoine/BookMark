@@ -10,6 +10,8 @@ const EYE: f32 = 5.5;
 const SEGMENTS: usize = 64;
 /// How far the free edge of a sheet of paper runs ahead of the spine.
 pub const PAPER: f32 = 0.42;
+/// How dark an upright sheet is.
+const UPRIGHT: f32 = 0.34;
 /// Covers do not bend.
 pub const BOARD: f32 = 0.0;
 
@@ -75,7 +77,8 @@ fn sheet(progress: f32, bend: f32) -> Vec<Point> {
 }
 
 /// Shape of a leaf on its way from the right (0) to the left (1), as columns no wider than
-/// `width`. They are in painting order: later ones cover earlier ones.
+/// `width` that begin and end at multiples of it. They are in painting order: later ones
+/// cover earlier ones.
 pub fn leaf(progress: f32, bend: f32, width: f32) -> Vec<Column> {
     let points = sheet(progress.clamp(0.0, 1.0), bend);
     let mut columns = Vec::new();
@@ -88,14 +91,32 @@ pub fn leaf(progress: f32, bend: f32, width: f32) -> Vec<Column> {
         }
         let run = &points[start..=end];
         if rightwards {
-            slice(run, Face::Front, width, 0.34, &mut columns);
+            slice(run, Face::Front, width, UPRIGHT, &mut columns);
         } else {
             // Seen from behind, the free edge is on the left of the page.
-            let run: Vec<_> =
-                run.iter().rev().map(|point| Point { u: 1.0 - point.u, ..*point }).collect();
-            slice(&run, Face::Back, width, 0.22, &mut columns);
+            // It gets lighter faster than the front, but both are equally dark where they
+            // meet: otherwise a page that starts to curl over has a pale line on its edge.
+            let run: Vec<_> = run
+                .iter()
+                .rev()
+                .map(|p| Point { u: 1.0 - p.u, shade: p.shade * p.shade, ..*p })
+                .collect();
+            slice(&run, Face::Back, width, UPRIGHT, &mut columns);
         }
         start = end;
+    }
+    if columns.is_empty() {
+        // Seen exactly from its edge, a sheet still has one.
+        let scale = points.iter().map(|point| point.scale).sum::<f32>() / points.len() as f32;
+        columns.push(Column {
+            face: Face::Front,
+            left: 0.0,
+            right: width,
+            from: 0.0,
+            to: 1.0,
+            scale,
+            shade: UPRIGHT,
+        });
     }
     columns
 }
@@ -113,11 +134,15 @@ fn slice(points: &[Point], face: Face, width: f32, darkness: f32, columns: &mut 
         let mix = |a: f32, b: f32| a + (b - a) * t;
         Point { x, u: mix(a.u, b.u), scale: mix(a.scale, b.scale), shade: mix(a.shade, b.shade) }
     };
-    let mut left = at(first.x);
-    let mut index = 1;
-    while left.x < last.x {
-        let x = (first.x + index as f32 * width).min(last.x);
-        let right = at(x);
+    // Every column covers whole steps, even at the edges of the sheet: a thinner one is
+    // painted over a whole pixel but only shaded in part, and shows as a pale line. The
+    // grid starts at the origin, since the edges can be anywhere.
+    let end = (last.x / width).round();
+    let mut index = (first.x / width).round();
+    let mut left = at(index * width);
+    while index < end {
+        index += 1.0;
+        let right = at(index * width);
         columns.push(Column {
             face,
             left: left.x,
@@ -128,7 +153,6 @@ fn slice(points: &[Point], face: Face, width: f32, darkness: f32, columns: &mut 
             shade: (left.shade + right.shade) / 2.0 * darkness,
         });
         left = right;
-        index += 1;
     }
 }
 
@@ -137,6 +161,24 @@ pub fn extent(columns: &[Column]) -> (f32, f32) {
     columns.iter().fold((0.0, 0.0), |(left, right), column| {
         (f32::min(left, column.left), f32::max(right, column.right))
     })
+}
+
+/// Shadow of a leaf on the page beside it, from its edge at a distance `edge` of the spine
+/// to that of the page: positions on a grid of `step`, and darkness. `height` is that of
+/// the leaf, from 0 to 1. The higher it is, the wider and the darker.
+pub fn cast_shadow(edge: f32, height: f32, step: f32) -> impl Iterator<Item = (f32, f32)> {
+    let reach = 0.05 + 0.30 * height;
+    // One column goes under the leaf, so nothing shows between the two.
+    let first = (edge / step).floor() - 1.0;
+    let end = (edge + reach).min(1.0);
+    (0..)
+        .map(move |index| (first + index as f32) * step)
+        .take_while(move |at| *at + step * 0.5 < end)
+        .map(move |at| {
+            let left = 1.0 - ((at + step * 0.5 - edge) / reach).clamp(0.0, 1.0);
+            // Both the darkness and its slope reach zero at the end.
+            (at, 0.36 * height * left * left * (0.4 + 0.6 * left))
+        })
 }
 
 /// Progress of a leaf whose free edge follows a pointer at `x`.
@@ -224,6 +266,46 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn columns_stay_on_the_grid() {
+        let step = 1.0 / 583.0;
+        for progress in [0.13, 0.31, 0.5, 0.77] {
+            let columns = leaf(progress, PAPER, step);
+            for side in columns.chunk_by(|a, b| a.face == b.face) {
+                for at in side.iter().flat_map(|column| [column.left / step, column.right / step]) {
+                    assert!((at - at.round()).abs() < 0.03, "{at} at {progress}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn both_sides_are_equally_dark_where_they_meet() {
+        let step = 1.0 / 583.0;
+        let mut met = 0;
+        for progress in 1..100 {
+            let columns = leaf(progress as f32 / 100.0, PAPER, step);
+            let last = |face| columns.iter().rfind(|column| column.face == face);
+            if let (Some(front), Some(back)) = (last(Face::Front), last(Face::Back)) {
+                assert!((front.shade - back.shade).abs() < 0.03, "at {progress}");
+                met += 1;
+            }
+        }
+        assert!(met > 10);
+    }
+
+    #[test]
+    fn a_cast_shadow_fades_without_an_edge() {
+        let step = 1.0 / 700.0;
+        let shadow: Vec<_> = cast_shadow(0.42, 0.8, step).collect();
+        assert!(shadow[0].0 < 0.42 && shadow[0].1 > 0.25);
+        assert!(shadow.last().unwrap().1 < 0.002);
+        assert!(shadow.windows(2).all(|w| w[1].1 <= w[0].1 && w[0].1 - w[1].1 < 0.006));
+        // It is cut by the edge of the page, not squeezed before it.
+        assert!(cast_shadow(0.9, 1.0, step).all(|(at, _)| at < 1.0));
+        assert!(cast_shadow(0.5, 0.0, step).all(|(_, darkness)| darkness == 0.0));
     }
 
     #[test]

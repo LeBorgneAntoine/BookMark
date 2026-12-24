@@ -17,7 +17,10 @@ use gpui_component::{
 };
 
 use crate::{
-    book::forms::{BookForm, Saved},
+    book::{
+        beginning::{Created, NewBookForm},
+        forms::{BookForm, Saved},
+    },
     covers::{cloth, covers},
     dialogs::{confirm_removal, inform, open_form, report},
     i18n::number,
@@ -90,12 +93,16 @@ impl LibraryView {
     }
 
     fn new_book(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let form = cx.new(|cx| BookForm::new(None, window, cx));
-        self.form =
-            Some(cx.subscribe_in(&form, window, |_, _, saved: &Saved<BookId>, window, cx| {
-                navigate(Destination::Book(saved.0.clone()), window, cx);
-            }));
-        open_form(form, tr!("library.new_book"), tr!("common.create"), 640.0, window, cx);
+        let form = cx.new(|cx| NewBookForm::new(window, cx));
+        self.form = Some(cx.subscribe_in(&form, window, |_, _, created: &Created, window, cx| {
+            let book = created.book.clone();
+            let to = match &created.idea {
+                Some(idea) => Destination::NewBook { book, idea: idea.clone() },
+                None => Destination::Book(book),
+            };
+            navigate(to, window, cx);
+        }));
+        open_form(form, tr!("library.new_book"), tr!("beginning.begin"), 640.0, window, cx);
     }
 
     fn edit_book(&mut self, id: &BookId, window: &mut Window, cx: &mut Context<Self>) {
@@ -106,8 +113,7 @@ impl LibraryView {
                 return;
             }
         };
-        let existing = (book.id, book.details, book.cover);
-        let form = cx.new(|cx| BookForm::new(Some(existing), window, cx));
+        let form = cx.new(|cx| BookForm::new(&book, window, cx));
         self.form = Some(cx.subscribe(&form, |this, _, _: &Saved<BookId>, cx| this.reload(cx)));
         open_form(form, tr!("form.edit_book"), tr!("common.save"), 640.0, window, cx);
     }

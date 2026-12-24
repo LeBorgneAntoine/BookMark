@@ -138,7 +138,7 @@ mod tests {
             assert!(english.contains_key(used), "{used} is not translated");
         }
         // Families of texts looked up from a value.
-        let dynamic = ["errors.", "context.kinds.", "tools.", "skills."];
+        let dynamic = ["errors.", "context.kinds.", "form.divisions.", "tools.", "skills."];
         for key in english.keys().filter(|key| !dynamic.iter().any(|d| key.starts_with(d))) {
             assert!(code.contains(&format!("\"{key}\"")), "{key} is never used");
         }

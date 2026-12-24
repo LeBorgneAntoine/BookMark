@@ -141,6 +141,33 @@ mod tests {
         }
     }
 
+    /// Small models follow what they read to the letter: a wrong name costs them a step.
+    #[test]
+    fn built_in_skills_only_name_what_exists() {
+        let registry = SkillRegistry::load(None);
+        let specs: Vec<_> = crate::tools::all().iter().map(|tool| tool.spec()).collect();
+        let known: std::collections::HashSet<String> = registry
+            .iter()
+            .map(|skill| skill.name.clone())
+            .chain(specs.iter().map(|spec| spec.name.to_owned()))
+            .collect();
+        for skill in registry.iter() {
+            for (index, name) in skill.instructions.split('`').enumerate() {
+                let is_name = index % 2 == 1
+                    && (name.contains('_') || name.contains('-'))
+                    && name.chars().all(|c| c.is_ascii_lowercase() || matches!(c, '_' | '-'));
+                let is_argument =
+                    specs.iter().any(|spec| spec.parameters["properties"].get(name).is_some());
+                assert!(
+                    !is_name || is_argument || known.contains(name),
+                    "{} mentions {name}",
+                    skill.name
+                );
+            }
+            assert!(skill.instructions.split_whitespace().count() < 1000, "{}", skill.name);
+        }
+    }
+
     #[test]
     fn user_skills_extend_and_replace() {
         let dir = tempfile::tempdir().unwrap();

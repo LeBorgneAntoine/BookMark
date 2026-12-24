@@ -74,8 +74,11 @@ fn paint(
     let zoom = 0.90 + 0.05 * lift;
     let page = size(bounds.size.width * zoom, bounds.size.height * zoom);
     let rise = unit * 14.0 * lift;
-    let origin = point(bounds.center().x, bounds.center().y - page.height / 2.0 - rise);
-    let width = 1.5 / (f32::from(page.width) * window.scale_factor()).max(1.0);
+    // Columns of one device pixel, on the grid of the screen.
+    let factor = window.scale_factor();
+    let center = px((f32::from(bounds.center().x) * factor).round() / factor);
+    let origin = point(center, bounds.center().y - page.height / 2.0 - rise);
+    let width = 1.0 / (f32::from(page.width) * factor).max(1.0);
     let columns = closed_book(0.46 - 0.30 * lift, THICKNESS, width);
     let left = columns.first().map_or(-0.5, |column| column.left);
     let right = columns.last().map_or(0.5, |column| column.right);

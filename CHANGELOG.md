@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.2.0
+
+- A new book starts from one box: your idea, and characters if you want some. The AI invents what you leave empty, then writes the first chapter, or the first poem, tale, scene or letter, and draws the cover
+- When a model stops halfway through a beginning, BookMark tells it what is missing and it goes on
+- Books can be made of chapters, stories, poems, scenes, letters or diary entries
+- Eight new skills teach the AI the craft of fiction, step by step and with examples, so that small models write better: beginnings, suspense, twists, characters, dialogue, polishing, endings and other forms. Planning and writing chapters were rewritten too
+- Shadows on the pages are smooth, at rest and while a page turns
+- Paper texture, which you can switch off in Settings › Book and reading
+- Notifications appear at the bottom of the window and no longer cover its buttons
+
 ## 0.1.2
 
 - The buttons of the title bar work again: Settings, Back, the panels, the update button, and Minimise, Maximise and Close

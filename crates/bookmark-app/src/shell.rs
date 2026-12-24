@@ -38,6 +38,11 @@ const FADE: Duration = Duration::from_millis(260);
 pub enum Destination {
     Library,
     Book(BookId),
+    /// A book just created, for the AI to begin from the author's idea.
+    NewBook {
+        book: BookId,
+        idea: String,
+    },
     Settings(Page),
 }
 
@@ -134,16 +139,28 @@ impl Shell {
                 let same = self.book.as_ref().is_some_and(|book| *book.read(cx).id() == id);
                 if !same {
                     self.close_book(window, cx);
-                    self.open_book(id, window, cx);
+                    self.open_book(id, None, window, cx);
                     return;
                 }
+            }
+            Destination::NewBook { book, idea } => {
+                self.settings = None;
+                self.close_book(window, cx);
+                self.open_book(book, Some(idea), window, cx);
+                return;
             }
         }
         self.moves += 1;
         cx.notify();
     }
 
-    fn open_book(&mut self, id: BookId, window: &mut Window, cx: &mut Context<Self>) {
+    fn open_book(
+        &mut self,
+        id: BookId,
+        idea: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if let Some(at) = self.working.iter().position(|book| *book.read(cx).id() == id) {
             let book = self.working.remove(at);
             book.focus_handle(cx).focus(window, cx);
@@ -160,6 +177,9 @@ impl Shell {
                 Ok(loaded) => {
                     let book = cx.new(|cx| BookView::new(loaded, window, cx));
                     book.focus_handle(cx).focus(window, cx);
+                    if let Some(idea) = idea {
+                        book.update(cx, |book, cx| book.begin(&idea, window, cx));
+                    }
                     this.book = Some(book);
                     this.moves += 1;
                     cx.notify();

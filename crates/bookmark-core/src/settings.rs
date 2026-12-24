@@ -57,6 +57,8 @@ pub struct BookSettings {
     /// Percentage of the font size.
     pub line_height: u32,
     pub paper: Paper,
+    /// Shows the grain and the fibres of the paper.
+    pub paper_texture: bool,
     pub margins: Margins,
     pub paragraph_style: ParagraphStyle,
     pub justify: bool,
@@ -111,6 +113,7 @@ impl Default for BookSettings {
             font_size: 16,
             line_height: 155,
             paper: Paper::default(),
+            paper_texture: true,
             margins: Margins::default(),
             paragraph_style: ParagraphStyle::default(),
             justify: true,
@@ -164,6 +167,7 @@ mod tests {
             serde_json::from_str(r#"{"book":{"fontSize":20},"unknown":1}"#).unwrap();
         assert_eq!(settings.book.font_size, 20);
         assert_eq!(settings.book.font, "literata");
+        assert!(settings.book.paper_texture);
         assert_eq!(settings.ai, AiSettings::default());
     }
 

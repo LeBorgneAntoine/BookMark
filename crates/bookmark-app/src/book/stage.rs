@@ -12,7 +12,7 @@ use bookmark_core::{
     id::ChapterId,
     settings::{PageTurn, TurnSpeed},
 };
-use bookmark_typeset::{Block, PAGE_HEIGHT, PAGE_WIDTH, PageLook, Rect, Side};
+use bookmark_typeset::{Block, Color, PAGE_HEIGHT, PAGE_WIDTH, PageLook, Place, Rect, Side};
 use bookmark_ui::{
     ActiveTokens as _, IconName,
     book::{
@@ -51,8 +51,6 @@ actions!(stage, [NextPage, PreviousPage, FirstPage, LastPage]);
 pub const KEY_CONTEXT: &str = "Stage";
 /// How far the boards stick out around the pages, in page units.
 const OVERHANG: f32 = 9.0;
-/// Width of the bent columns, in pixels.
-const COLUMN: f32 = 1.0;
 /// Space the text area keeps around its text.
 const EDITOR_PADDING: Size<Pixels> = Size { width: px(12.0), height: px(8.0) };
 const WHEEL_REST: Duration = Duration::from_millis(280);
@@ -104,6 +102,13 @@ struct Geometry {
     unit: Pixels,
     /// Page width in device pixels.
     width: u32,
+}
+
+impl Geometry {
+    /// Size of a device pixel.
+    fn pixel(&self) -> Pixels {
+        self.page.width / self.width as f32
+    }
 }
 
 /// A leaf between spread `low` and the next one. It lies on the right at 0 and on the left
@@ -408,9 +413,7 @@ impl Stage {
             .filter_map(|s| usize::try_from(s).ok())
             .flat_map(|s| [2 * s, 2 * s + 1])
         {
-            // Blank pages need no image.
-            let printed = self.layout.faces.get(page).is_some_and(|face| face.page.is_some());
-            if printed && !pages.contains(&page) {
+            if page < self.layout.faces.len() && !pages.contains(&page) {
                 pages.push(page);
             }
         }
@@ -423,12 +426,12 @@ impl Stage {
             return;
         }
         let Some(geometry) = self.geometry else { return };
-        let look = page_look(settings(cx).book.paper);
+        let look = page_look(&settings(cx).book);
         let wanted = self.wanted();
         let next = wanted.iter().copied().find(|page| {
             self.textures.get(page).is_none_or(|texture| {
                 texture.width != geometry.width
-                    || texture.look != look
+                    || texture.look != self.look_of(*page, look)
                     || !texture.face.is_same(&self.layout.faces[*page])
             })
         });
@@ -443,6 +446,7 @@ impl Stage {
             return;
         };
         self.drawing = true;
+        let look = self.look_of(page, look);
         let face = self.layout.faces[page].clone();
         let layout = self.layout.clone();
         let composer = self.composer.clone();
@@ -451,18 +455,16 @@ impl Stage {
             let face = face.clone();
             move |typesetter| {
                 let scale = width as f32 / PAGE_WIDTH;
-                let content = face.page.as_ref()?;
                 let composer = composer.lock().unwrap_or_else(PoisonError::into_inner);
-                let side = if page % 2 == 0 { Side::Left } else { Side::Right };
-                let folio = face.folio.as_deref();
+                let place = Place { number: page, folio: face.folio.as_deref() };
+                let content = face.page.as_deref();
                 let images = composer.images();
-                let image =
-                    typesetter.render(content, &layout.style, look, side, folio, scale, images);
-                Some(texture(image))
+                let image = typesetter.render(content, &layout.style, look, place, scale, images);
+                texture(image)
             }
         });
         cx.spawn(async move |this, cx| {
-            let image = drawn.await.flatten();
+            let image = drawn.await;
             let _ = this.update(cx, |this, cx| {
                 this.drawing = false;
                 let Some(image) = image else { return };
@@ -475,6 +477,21 @@ impl Stage {
             });
         })
         .detach();
+    }
+
+    /// Colours of a page. The endpaper is tinted like the cloth of the cover.
+    fn look_of(&self, page: usize, look: PageLook) -> PageLook {
+        match self.layout.faces.get(page).map(|face| face.kind) {
+            Some(Kind::Endpaper) => {
+                let paper = Rgba::from(endpaper(cloth(self.summary.cover.palette)));
+                let channel = |value: f32| (value * 255.0).round() as u8;
+                PageLook {
+                    paper: Color(channel(paper.r), channel(paper.g), channel(paper.b)),
+                    ..look
+                }
+            }
+            _ => look,
+        }
     }
 
     fn image(&self, page: usize) -> Option<&Arc<RenderImage>> {
@@ -514,6 +531,9 @@ impl Stage {
     }
 
     /// The fold. A closed book is centred on its cover.
+    ///
+    /// Always between two pixels, like the columns of a turning leaf: one that straddles
+    /// two pixels is drawn over both, and shows as a line.
     fn spine(&self, geometry: &Geometry) -> Pixels {
         let open = match self.progress() {
             Some((CLOSED, _, progress)) => ease_in_out(progress),
@@ -521,7 +541,9 @@ impl Stage {
             None if self.spread == CLOSED => 0.0,
             None => 1.0,
         };
-        geometry.center - geometry.page.width * 0.5 * (1.0 - open)
+        let spine = geometry.center - geometry.page.width * 0.5 * (1.0 - open);
+        let pixel = geometry.pixel();
+        pixel * (spine / pixel).round()
     }
 
     fn hit(&self, position: Point<Pixels>) -> Option<Hit> {
@@ -832,18 +854,12 @@ impl Stage {
         };
         if let Ok(low) = usize::try_from(low) {
             let (bounds, image) = flat(low * 2);
-            if low == 0 {
-                let endpaper = endpaper(cloth);
-                window.paint_quad(fill(bounds, endpaper));
-            } else {
-                paint_page(window, bounds, image, paper);
-            }
+            paint_page(window, bounds, image, if low == 0 { endpaper(cloth) } else { paper });
         }
         if let Ok(high) = usize::try_from(high) {
             let (bounds, image) = flat(high * 2 + 1);
             paint_page(window, bounds, image, paper);
         }
-        book.paint_fold(window);
         if self.turn.is_none() {
             self.paint_selection(window, look);
         }
@@ -851,20 +867,22 @@ impl Stage {
             return;
         }
 
-        let column = COLUMN / f32::from(page.width);
+        // One device pixel each.
+        let pixel = geometry.pixel();
         if low == CLOSED {
             // The cover is a little larger than the pages.
             let unit = geometry.unit;
             let board = size(page.width + unit * OVERHANG, page.height + unit * OVERHANG * 2.0);
             let origin = point(spine.x, spine.y - unit * OVERHANG);
-            let columns = leaf(progress, BOARD, column);
-            leaf_shadows(window, spine, page, &columns, progress);
-            let faces = Faces { front: cover, back: None, paper: endpaper(cloth) };
+            let columns = leaf(progress, BOARD, pixel / board.width);
+            leaf_shadows(window, spine, page, &columns, progress, pixel);
+            let back = self.image(0).cloned();
+            let faces = Faces { front: cover, back, paper: endpaper(cloth) };
             paint_leaf(window, origin, board, &columns, &faces);
         } else {
             let bend = if self.flat_turn { BOARD } else { PAPER };
-            let columns = leaf(progress, bend, column);
-            leaf_shadows(window, spine, page, &columns, progress);
+            let columns = leaf(progress, bend, pixel / page.width);
+            leaf_shadows(window, spine, page, &columns, progress, pixel);
             let front = usize::try_from(low).ok().and_then(|low| self.image(low * 2 + 1));
             let back = usize::try_from(high).ok().and_then(|high| self.image(high * 2));
             let faces = Faces { front: front.cloned(), back: back.cloned(), paper };
@@ -1016,7 +1034,7 @@ impl Render for Stage {
                 window.request_animation_frame();
             }
         }
-        let look = page_look(settings(cx).book.paper);
+        let look = page_look(&settings(cx).book);
         self.flat_turn = settings(cx).book.page_turn == PageTurn::Flat;
         let width = self.geometry.map_or(960, |geometry| geometry.width).min(1400);
         let summary = self.summary.clone();

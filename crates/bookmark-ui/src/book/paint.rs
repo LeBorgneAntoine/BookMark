@@ -1,8 +1,8 @@
 use std::sync::Arc;
 
 use gpui::{
-    Bounds, BoxShadow, Corners, Hsla, Pixels, Point, RenderImage, Size, Window, fill, hsla,
-    linear_color_stop, linear_gradient, point, px, quad, size,
+    Bounds, BoxShadow, Corners, Hsla, Pixels, Point, RenderImage, Size, Window, fill, hsla, point,
+    px, quad, size,
 };
 
 use super::shape::{self, Column, Face};
@@ -69,7 +69,7 @@ pub(super) fn paint_columns(
     });
     // Images of a layer hide its rectangles, so the shade needs a layer of its own.
     window.paint_layer(|window| {
-        for column in columns.iter().filter(|column| column.shade > 0.004) {
+        for column in columns.iter().filter(|column| column.shade > 0.001) {
             let bounds = column_bounds(origin, page, column);
             window.paint_quad(fill(bounds, shadow(column.shade)));
         }
@@ -110,45 +110,33 @@ fn paint_column(
     }
 }
 
-/// Darkens the pages under a turning leaf.
+/// Darkens the pages under a turning leaf. `pixel` is the size of a device pixel.
 pub fn leaf_shadows(
     window: &mut Window,
     spine: Point<Pixels>,
     page: Size<Pixels>,
     columns: &[Column],
     progress: f32,
+    pixel: Pixels,
 ) {
     let height = (progress * std::f32::consts::PI).sin();
-    let strength = 0.34 * height;
-    if strength < 0.01 {
-        return;
-    }
     let (left, right) = shape::extent(columns);
-    let reach = 0.06 + 0.22 * height;
-    if right > 0.0 && right < 1.0 {
-        let width = reach.min(1.0 - right);
-        let bounds = Bounds {
-            origin: point(spine.x + page.width * right, spine.y),
-            size: size(page.width * width, page.height),
-        };
-        window.paint_quad(fill(bounds, fade(90.0, strength)));
-    }
-    if left < 0.0 && left > -1.0 {
-        let width = reach.min(1.0 + left);
-        let bounds = Bounds {
-            origin: point(spine.x + page.width * (left - width), spine.y),
-            size: size(page.width * width, page.height),
-        };
-        window.paint_quad(fill(bounds, fade(270.0, strength)));
-    }
-}
-
-fn fade(angle: f32, strength: f32) -> gpui::Background {
-    linear_gradient(
-        angle,
-        linear_color_stop(shadow(strength), 0.0),
-        linear_color_stop(shadow(0.0), 1.0),
-    )
+    let step = pixel / page.width;
+    window.paint_layer(|window| {
+        for (edge, side) in [(right, 1.0), (-left, -1.0)] {
+            if edge <= 0.0 {
+                continue;
+            }
+            for (at, darkness) in shape::cast_shadow(edge, height, step) {
+                let x = if side > 0.0 { at } else { -at - step };
+                let bounds = Bounds {
+                    origin: point(spine.x + page.width * x, spine.y),
+                    size: size(pixel, page.height),
+                };
+                window.paint_quad(fill(bounds, shadow(darkness)));
+            }
+        }
+    });
 }
 
 /// The parts of an open book that do not turn: boards, page edges and shadows.
@@ -222,24 +210,6 @@ impl OpenBook {
             };
             let line = tone(0.74);
             window.paint_quad(quad(bounds, unit * 1.5, darker, px(0.5), line, Default::default()));
-        }
-    }
-
-    /// The fold, and light falling on the pages. Drawn over the flat pages.
-    pub fn paint_fold(&self, window: &mut Window) {
-        let height = self.page.height;
-        let mut band = |from: f32, to: f32, angle: f32, strength: f32| {
-            let bounds = Bounds {
-                origin: point(self.spine.x + self.page.width * from, self.spine.y),
-                size: size(self.page.width * (to - from), height),
-            };
-            window.paint_quad(fill(bounds, fade(angle, strength)));
-        };
-        band(0.0, 0.12, 90.0, 0.20);
-        band(0.0, 0.025, 90.0, 0.22);
-        if self.left_board {
-            band(-0.10, 0.0, 270.0, 0.16);
-            band(-0.02, 0.0, 270.0, 0.20);
         }
     }
 }

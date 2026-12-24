@@ -6,10 +6,15 @@ use std::{path::PathBuf, sync::Arc};
 
 use bookmark_typeset::{
     BlockKind, Color, Cover, Entry, Images, NoImages, Opening, PAGE_WIDTH, Page, PageLook,
-    PageStyle, RgbaImage, Side, Typesetter,
+    PageStyle, Place, RgbaImage, Side, Typesetter,
 };
 
-const LOOK: PageLook = PageLook { paper: Color(247, 242, 231), ink: Color(43, 38, 34) };
+fn at(number: usize, folio: Option<&str>) -> Place<'_> {
+    Place { number, folio }
+}
+
+const LOOK: PageLook =
+    PageLook { paper: Color(247, 242, 231), ink: Color(43, 38, 34), textured: true };
 
 const FRENCH: &str = "La lampe s’éteignit au moment où Mara posait la main sur la rampe. Elle compta les marches, comme son père le lui avait appris : cent quarante-deux, et la dernière plus haute que les autres. Dehors, la mer s’était tue.\n\n« Tom ? »\n\nPersonne ne répondit. *Il est parti*, pensa-t-elle, **sans même refermer la porte**. L’extraordinaire obstination de son frère l’accompagnait depuis l’enfance, incompréhensible et familière comme le bruit du vent dans les haubans.\n\n***\n\nLe lendemain, le bateau n’était plus là.";
 
@@ -152,15 +157,15 @@ fn draws_pages() {
     let style = french();
     let (_, pages) = typesetter.chapter(&style, &opening(), &source, &Picture);
     for (index, page) in pages.iter().take(4).enumerate() {
-        let side = if index % 2 == 0 { Side::Right } else { Side::Left };
         let folio = (index + 1).to_string();
-        let image = typesetter.render(page, &style, LOOK, side, Some(&folio), 1.5, &Picture);
+        let image =
+            typesetter.render(Some(page), &style, LOOK, at(index + 1, Some(&folio)), 1.5, &Picture);
         assert_eq!(image.width(), (PAGE_WIDTH * 1.5) as u32);
         assert!(!is_blank(&image));
         write(&format!("page-{index}"), &image);
     }
     let title = typesetter.title_page(&style, "La gardienne du phare", "Ada Morel", "Roman");
-    write("title", &typesetter.render(&title, &style, LOOK, Side::Right, None, 1.5, &NoImages));
+    write("title", &typesetter.render(Some(&title), &style, LOOK, at(1, None), 1.5, &NoImages));
     let entries: Vec<_> = (1..12)
         .map(|n| Entry {
             title: format!("{n}. Un chapitre au titre assez long pour devoir se poursuivre"),
@@ -172,7 +177,7 @@ fn draws_pages() {
     assert!(area.is_some());
     write(
         "contents",
-        &typesetter.render(&contents[0], &style, LOOK, Side::Left, None, 1.5, &NoImages),
+        &typesetter.render(Some(&contents[0]), &style, LOOK, at(2, None), 1.5, &NoImages),
     );
 }
 

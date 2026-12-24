@@ -2,7 +2,10 @@
 
 use std::time::Duration;
 
-use bookmark_core::settings::{self as core, Settings};
+use bookmark_core::{
+    book::{BookDetails, Division},
+    settings::{self as core, Settings},
+};
 use bookmark_typeset::{BookFont, Color, Margins, PageLook, PageStyle};
 use bookmark_ui::{
     motion,
@@ -123,12 +126,40 @@ pub fn page_style(settings: &Settings, language: &str) -> PageStyle {
     }
 }
 
-pub fn page_look(paper: core::Paper) -> PageLook {
-    let (paper, ink) = match paper {
+/// The author's page settings, for one book. Verse has its own rules: a line ends where the
+/// poet ends it, and a blank line separates stanzas.
+pub fn book_style(settings: &Settings, details: &BookDetails) -> PageStyle {
+    let style = page_style(settings, &details.language);
+    if details.division == Division::Poem {
+        PageStyle { justify: false, hyphenate: None, indent: false, drop_caps: false, ..style }
+    } else {
+        style
+    }
+}
+
+pub fn page_look(book: &core::BookSettings) -> PageLook {
+    let (paper, ink) = match book.paper {
         core::Paper::Ivory => (Color(246, 241, 230), Color(43, 38, 34)),
         core::Paper::White => (Color(253, 253, 252), Color(29, 29, 31)),
         core::Paper::Sepia => (Color(236, 220, 192), Color(66, 49, 33)),
         core::Paper::Slate => (Color(42, 42, 44), Color(217, 214, 207)),
     };
-    PageLook { paper, ink }
+    PageLook { paper, ink, textured: book.paper_texture }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn verse_is_not_set_like_prose() {
+        let settings = Settings::default();
+        let mut details = BookDetails { language: "fr".into(), ..Default::default() };
+        let prose = book_style(&settings, &details);
+        assert!(prose.indent && prose.justify && prose.hyphenate.as_deref() == Some("fr"));
+        details.division = Division::Poem;
+        let verse = book_style(&settings, &details);
+        assert!(!verse.indent && !verse.justify && !verse.drop_caps && verse.hyphenate.is_none());
+        assert_eq!(verse.font_size, prose.font_size);
+    }
 }

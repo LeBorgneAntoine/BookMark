@@ -15,6 +15,7 @@ use crate::{
     markdown::{Block, BlockKind, Run, Text, parse},
     page::{Content, Glyph, Line, Page, Placed, Rect},
     paginate::paginate,
+    surface::Surfaces,
 };
 
 const DROP_CAP_LINES: usize = 3;
@@ -148,6 +149,7 @@ pub struct Typesetter {
     blocks: HashMap<BlockKey, Vec<Arc<Line>>>,
     openings: HashMap<(String, String), Vec<Placed>>,
     style: PageStyle,
+    pub(crate) surfaces: Surfaces,
 }
 
 /// Paragraphs kept before the cache starts over.
@@ -168,6 +170,7 @@ impl Typesetter {
             blocks: HashMap::new(),
             openings: HashMap::new(),
             style: PageStyle::default(),
+            surfaces: Surfaces::default(),
         }
     }
 

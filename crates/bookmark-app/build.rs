@@ -1,4 +1,6 @@
 fn main() {
+    // The texts are read while compiling, which Cargo cannot see.
+    println!("cargo:rerun-if-changed=locales");
     println!("cargo:rerun-if-changed=../../assets/icon/icon.ico");
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
         let mut resource = winresource::WindowsResource::new();

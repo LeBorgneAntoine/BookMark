@@ -7,7 +7,7 @@ use bookmark_core::{
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use super::{Tool, ToolContext, ToolOutput, chapter_by_number, parse};
+use super::{CREATE_COVER, Tool, ToolContext, ToolOutput, chapter_by_number, parse};
 use crate::{events::Change, text::insert_image};
 
 async fn draw(context: &ToolContext<'_>, prompt: &str, shape: ImageShape) -> Result<ImageMeta> {
@@ -87,7 +87,7 @@ struct CoverArgs {
 impl Tool for CreateCover {
     fn spec(&self) -> ToolSpec {
         ToolSpec {
-            name: "create_cover",
+            name: CREATE_COVER,
             description: "Generate a cover picture and use it for the book. The title and author are printed over it by the application. Costs money.",
             parameters: json!({
                 "type": "object",

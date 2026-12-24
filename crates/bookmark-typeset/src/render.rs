@@ -17,24 +17,39 @@ pub struct Color(pub u8, pub u8, pub u8);
 pub struct PageLook {
     pub paper: Color,
     pub ink: Color,
+    /// Whether the grain of the paper shows.
+    pub textured: bool,
+}
+
+/// Where a page is in its book.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Place<'a> {
+    /// Even pages are on the left.
+    pub number: usize,
+    /// Printed at the bottom.
+    pub folio: Option<&'a str>,
+}
+
+impl Place<'_> {
+    pub fn side(self) -> Side {
+        if self.number.is_multiple_of(2) { Side::Left } else { Side::Right }
+    }
 }
 
 impl Typesetter {
-    /// Draws a page at `scale` pixels per page unit.
-    #[allow(clippy::too_many_arguments)]
+    /// Draws a page, or a blank sheet, at `scale` pixels per page unit.
     pub fn render(
         &mut self,
-        page: &Page,
+        page: Option<&Page>,
         style: &PageStyle,
         look: PageLook,
-        side: Side,
-        folio: Option<&str>,
+        place: Place<'_>,
         scale: f32,
         images: &dyn Images,
     ) -> RgbaImage {
         let mut canvas = Canvas::new(scale, look.paper);
-        let area = style.text_area(side);
-        for placed in &page.lines {
+        let area = style.text_area(place.side());
+        for placed in page.iter().flat_map(|page| &page.lines) {
             let (x, y) = (area.x, area.y + placed.y);
             match &placed.line.content {
                 Content::Text { glyphs, baseline } => {
@@ -53,7 +68,7 @@ impl Typesetter {
                 Content::Space => {}
             }
         }
-        if let Some(folio) = folio {
+        if let Some(folio) = place.folio {
             let font = Font {
                 family: style.font.family,
                 size: 11.0,
@@ -69,6 +84,7 @@ impl Typesetter {
             let ink = mix(look.paper, look.ink, 0.7);
             self.draw(&mut canvas, &glyphs, x, PAGE_HEIGHT - 28.0, ink);
         }
+        self.surfaces.light(&mut canvas.pixels, place.side(), look.textured, place.number);
         canvas.pixels
     }
 

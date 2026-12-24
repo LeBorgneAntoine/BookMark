@@ -27,4 +27,13 @@ description: Write or restyle scenes in the voice of a 1940s crime novel. Load i
 - `description` says what the skill does **and when to load it**. The AI decides from this line alone.
 - A skill with the name of a built-in one replaces it.
 
+## Writing for small models
+
+Cheap models follow a recipe better than advice. The built-in skills keep to these rules:
+
+- **Steps in order**, each with one thing to do and one thing to produce.
+- **An example of each**, a weak one next to a better one. Vary them: a small model copies names and places from your examples.
+- **Something to count or check** ("at most one simile per page") rather than a quality ("elegant").
+- **Under 1,000 words.** Put the rest in another skill and name it.
+
 Skills can refer to the AI's tools by name: `read_chapter`, `write_chapter`, `append_to_chapter`, `replace_passage`, `save_context`, `illustrate_chapter`, `create_cover` and others. The built-in skills in [`crates/bookmark-agent/skills`](../crates/bookmark-agent/skills) are good examples.

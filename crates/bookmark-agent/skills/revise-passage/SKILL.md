@@ -15,6 +15,7 @@ description: Rewrite, expand, shorten, correct or restyle text that already exis
 - **Expand**: add sensation, reaction or subtext. Do not pad with synonyms.
 - **Shorten**: cut repetition, stage directions and explanation before you cut images or dialogue.
 - **Correct**: fix spelling, grammar and typography only. Leave the author's voice alone, including deliberate fragments.
+- **Make it better**, without more detail: load `polish-prose`. For talk, `write-dialogue`. For a slow scene, `hook-readers`.
 - **Change tone**: move diction and rhythm, not events.
 
 For several separate changes, make several small replacements rather than one large one. Use `write_chapter` only when most of the chapter changes.

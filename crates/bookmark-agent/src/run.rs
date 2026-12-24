@@ -13,11 +13,12 @@ use serde_json::Value;
 use tokio_util::sync::CancellationToken;
 
 use crate::{
+    beginning::{Beginning, START_BOOK},
     draft::Drafts,
     events::{AgentEvent, Change},
     prompt::{self, Material},
     skills::SkillRegistry,
-    tools::{self, Ledger, Tool, ToolContext},
+    tools::{self, CREATE_COVER, Ledger, Tool, ToolContext},
 };
 
 const RETRY_DELAYS: [Duration; 2] = [Duration::from_secs(2), Duration::from_secs(6)];
@@ -33,7 +34,8 @@ pub struct RunRequest {
     pub selection: Option<String>,
     /// Text around the selection, when the same words appear elsewhere in the chapter.
     pub surroundings: Option<String>,
-    /// Skill the author chose for this request.
+    /// Skill the author chose for this request. With [`START_BOOK`], the run goes on until
+    /// the book has a title, characters, a text and a cover.
     pub skill: Option<String>,
 }
 
@@ -128,6 +130,10 @@ impl Agent {
         transcript: &mut Transcript,
     ) -> Result<End> {
         let mut messages = self.opening(request, context)?;
+        let mut beginning = match request.skill.as_deref() {
+            Some(START_BOOK) => Some(Beginning::of(&context.load_book()?)),
+            _ => None,
+        };
         for _ in 0..context.settings.max_steps {
             let book = context.load_book()?;
             let mut drafts = Drafts::default();
@@ -163,7 +169,27 @@ impl Agent {
                 return Ok(End::Failed(Error::Refused("content filter".into())));
             }
             if completion.tool_calls.is_empty() {
-                return Ok(End::Finished { step_limit_reached: false });
+                let drew_cover = transcript.actions.iter().any(|a| a.tool == CREATE_COVER);
+                let reminder = match &mut beginning {
+                    Some(beginning) => beginning.reminder(
+                        &context.load_book()?,
+                        &self.library.context(&request.book)?,
+                        drew_cover,
+                    ),
+                    None => None,
+                };
+                let Some(reminder) = reminder else {
+                    return Ok(End::Finished { step_limit_reached: false });
+                };
+                // Models refuse conversations with an empty answer.
+                let text = if completion.text.trim().is_empty() {
+                    "I am not done.".into()
+                } else {
+                    completion.text
+                };
+                messages.push(Message::Assistant(Completion { text, ..Default::default() }));
+                messages.push(Message::User(reminder));
+                continue;
             }
 
             let cut_off = completion.finish == FinishReason::Length;

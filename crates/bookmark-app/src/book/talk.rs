@@ -56,7 +56,7 @@ impl BookView {
                 h_flex().absolute().bottom_full().left_0().right_0().mb_2().justify_center();
             let line = match &self.run {
                 Some(run) => Some(status(&run.progress, cx).px_4()),
-                None => self.reply_line(cx),
+                None => self.reply_line(cx).or_else(|| self.invitation(cx)),
             };
             return above
                 .children(line.map(|line| {
@@ -212,6 +212,20 @@ impl BookView {
         )
     }
 
+    /// While the book is empty, offers to have it begun.
+    fn invitation(&self, cx: &mut Context<Self>) -> Option<gpui::Div> {
+        self.book.chapters.is_empty().then(|| {
+            h_flex().px_2().child(
+                Button::new("begin")
+                    .ghost()
+                    .small()
+                    .icon(Icon::new(IconName::WandSparkles))
+                    .label(tr!("book.begin"))
+                    .on_click(cx.listener(|this, _, window, cx| this.begin("", window, cx))),
+            )
+        })
+    }
+
     fn undo(&self, checkpoint: CheckpointId, cx: &mut Context<Self>) -> Button {
         Button::new("undo")
             .xsmall()
@@ -268,6 +282,14 @@ impl BookView {
             .rounded(px(10.0))
             .bg(t.danger.opacity(0.12))
             .child(div().flex_1().min_w_0().child(text))
+            .when(!needs_settings && self.is_unwritten(), |this| {
+                this.child(
+                    Button::new("begin-again")
+                        .small()
+                        .label(tr!("common.retry"))
+                        .on_click(cx.listener(|this, _, window, cx| this.begin("", window, cx))),
+                )
+            })
             .when(needs_settings, |this| {
                 this.child(
                     Button::new("open-ai")

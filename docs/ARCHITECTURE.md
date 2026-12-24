@@ -36,9 +36,20 @@ BookMark is a Cargo workspace. Rules live in the middle, technology at the edges
 
 Leaving a book does not stop its run.
 
+### How a book begins
+
+The form of a new book (`book/beginning.rs`) creates it at once: the idea becomes the synopsis and the named characters enter the story memory. Then it starts a run with the skill `start-book`, which adds two things to the loop, both in `agent/beginning.rs`:
+
+- **A draw.** Small models always invent the same names and the same places. The prompt gives initials for the names, and a place, a trade and a trouble when the author had no idea.
+- **Reminders.** When the model stops, the agent looks at the book. If details, characters, text or cover are missing, it says which and the run goes on. It gives up after two reminders without progress.
+
+`Division` says what a book is made of. It decides whether an opening reads "Chapter 1", "Scene 1" or nothing.
+
 ## How a page is drawn
 
-`bookmark-typeset` works on its own thread (`press.rs`). It breaks paragraphs, paginates chapters and draws each page to an image. `book/layout.rs` assembles chapters into spreads. `bookmark-ui`'s `book::curl` computes the shape of a turning leaf as narrow vertical columns, and `book::paint` draws page images through them, then the shading. The same engine draws the books on the shelf.
+`bookmark-typeset` works on its own thread (`press.rs`). It breaks paragraphs, paginates chapters and draws each page to an image. `book/layout.rs` assembles chapters into spreads. `bookmark-ui`'s `book::shape` computes the shape of a turning leaf as vertical columns of one device pixel, and `book::paint` draws page images through them, then the shading. The same engine draws the books on the shelf.
+
+The shadow of the fold and the grain of the paper belong to the image of the page (`typeset/surface.rs`), so they follow it when it turns. They are computed with fractions and dithered, because a slow gradient in 256 levels shows as stripes. Only what changes during a turn is painted over the images. Columns begin and end on whole device pixels: one that straddles two is drawn over both, and shows as a line.
 
 Every page keeps the map from its glyphs to the Markdown source. Selecting text and editing in place rely on it.
 

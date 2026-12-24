@@ -15,13 +15,14 @@ mod markdown;
 mod page;
 mod paginate;
 mod render;
+mod surface;
 mod typesetter;
 
 pub use cover::{Cover, PALETTES, Palette};
 pub use image::RgbaImage;
 pub use markdown::{Block, BlockKind, parse};
 pub use page::{Page, Rect, Side};
-pub use render::{Color, PageLook};
+pub use render::{Color, PageLook, Place};
 pub use typesetter::{BookFont, Entry, Images, Margins, NoImages, Opening, PageStyle, Typesetter};
 
 pub const PAGE_WIDTH: f32 = 480.0;

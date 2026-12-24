@@ -1,5 +1,5 @@
 use bookmark_core::settings::{Margins, PageTurn, Paper, ParagraphStyle, TurnSpeed};
-use bookmark_typeset::{BookFont, NoImages, Opening, PAGE_HEIGHT, PAGE_WIDTH, Side};
+use bookmark_typeset::{BookFont, NoImages, Opening, PAGE_HEIGHT, PAGE_WIDTH, Place};
 use bookmark_ui::{
     Choice, ChoiceState, Dropdown, IconName, Row, Section, Toggle, choose, icon_button,
 };
@@ -60,7 +60,7 @@ impl SettingsView {
         }
         self.previewing = true;
         let current = settings(cx);
-        let look = page_look(current.book.paper);
+        let look = page_look(&current.book);
         let language = rust_i18n::locale().to_string();
         let style = page_style(current, &language);
         let label = tr!("page.chapter", number = 1);
@@ -71,9 +71,9 @@ impl SettingsView {
             let (_, pages) = typesetter.chapter(&style, &opening, &text, &NoImages);
             let page = pages.first()?;
             // Twice the size on screen stays sharp on every display.
+            let place = Place { number: 1, folio: Some("1") };
             let scale = PREVIEW * 2.0 / PAGE_WIDTH;
-            let image =
-                typesetter.render(page, &style, look, Side::Right, Some("1"), scale, &NoImages);
+            let image = typesetter.render(Some(page), &style, look, place, scale, &NoImages);
             Some(texture(image))
         });
         cx.spawn(async move |this, cx| {
@@ -177,6 +177,14 @@ impl SettingsView {
                 current.paper,
                 |value, cx| change(cx, |settings| settings.book.paper = value),
             )))
+            .child(Row::new(tr!("reading.texture")).hint(tr!("reading.texture_hint")).child(
+                Toggle::new(
+                    "texture",
+                    tr!("reading.texture"),
+                    current.paper_texture,
+                    |value, _, cx| change(cx, |settings| settings.book.paper_texture = value),
+                ),
+            ))
             .child(Row::new(tr!("reading.margins")).child(pick(
                 "margins",
                 margins,

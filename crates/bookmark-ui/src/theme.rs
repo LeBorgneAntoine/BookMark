@@ -1,4 +1,4 @@
-use gpui::{App, Global, Hsla, SharedString, hsla, px, rgb};
+use gpui::{Anchor, App, Global, Hsla, SharedString, hsla, px, rgb};
 use gpui_component::{Theme, ThemeMode};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -154,6 +154,8 @@ pub fn apply(look: &Look, cx: &mut App) {
         theme.radius = px(8.0);
         theme.radius_lg = px(14.0);
         theme.shadow = true;
+        // The main buttons of every view are at the top.
+        theme.notification.placement = Anchor::BottomRight;
         let c = &mut theme.colors;
         c.background = t.base;
         c.foreground = t.text;

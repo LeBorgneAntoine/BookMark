@@ -1,5 +1,6 @@
 //! Reading and writing one book.
 
+pub mod beginning;
 mod contents;
 mod context;
 pub mod forms;
@@ -17,10 +18,10 @@ use std::{
     time::Duration,
 };
 
-use bookmark_agent::{AgentEvent, RunRequest, SkillInfo};
+use bookmark_agent::{AgentEvent, RunRequest, START_BOOK, SkillInfo};
 use bookmark_core::{
     Error, Library, Result,
-    book::{Book, ChapterMeta},
+    book::{Book, ChapterMeta, Division},
     context::ContextEntry,
     conversation::ConversationEntry,
     id::{BookId, ChapterId, CheckpointId},
@@ -47,7 +48,7 @@ use self::{
 use crate::{
     dialogs::{inform, open_form, report},
     i18n::supported,
-    preferences::{Preferences, page_style, settings},
+    preferences::{Preferences, book_style, settings},
     services::services,
     session,
     shell::{Destination, navigate},
@@ -74,6 +75,16 @@ impl Loaded {
             context: library.context(id)?,
             conversation: library.conversation(id)?,
         })
+    }
+}
+
+/// "Chapter 3", in the language of the book. Empty for what only has a title.
+fn opening_label(division: Division, language: &str, number: usize) -> String {
+    match division {
+        Division::Chapter => tr!("page.chapter", locale = language, number = number).into(),
+        Division::Scene => tr!("page.scene", locale = language, number = number).into(),
+        Division::Letter => tr!("page.letter", locale = language, number = number).into(),
+        Division::Story | Division::Poem | Division::Entry => String::new(),
     }
 }
 
@@ -212,7 +223,7 @@ impl BookView {
                     let saved = self.chapters.get(&chapter.id).cloned().unwrap_or_default();
                     ManuscriptChapter {
                         id: chapter.id.clone(),
-                        label: tr!("page.chapter", locale = language, number = index + 1).into(),
+                        label: opening_label(details.division, language, index + 1),
                         title: chapter.title.clone(),
                         content: match draft.filter(|draft| draft.chapter == chapter.id) {
                             Some(draft) => draft.over(&saved),
@@ -234,7 +245,7 @@ impl BookView {
         }
         self.composing = true;
         let manuscript = self.manuscript_text();
-        let style = page_style(settings(cx), &self.book.details.language);
+        let style = book_style(settings(cx), &self.book.details);
         let composer = self.composer.clone();
         let layout = services(cx).press.run(move |typesetter| {
             let mut composer = composer.lock().unwrap_or_else(PoisonError::into_inner);
@@ -428,6 +439,22 @@ impl BookView {
         }
     }
 
+    /// Has the AI complete a book that was just created: title, characters, first pages
+    /// and cover. Can be asked again as long as nothing is written.
+    pub fn begin(&mut self, idea: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let mut prompt = String::from(tr!("prompt.begin"));
+        if !idea.is_empty() {
+            prompt.push_str("\n\n");
+            prompt.push_str(idea);
+        }
+        self.start(prompt, Some(START_BOOK.into()), window, cx);
+    }
+
+    /// Whether not a word of the book is written.
+    fn is_unwritten(&self) -> bool {
+        self.book.chapters.iter().all(|chapter| chapter.word_count == 0)
+    }
+
     fn start(
         &mut self,
         prompt: String,
@@ -534,8 +561,7 @@ impl BookView {
     // ---- Forms and menus -------------------------------------------------------------
 
     pub fn edit_details(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let existing = (self.book.id.clone(), self.book.details.clone(), self.book.cover.clone());
-        let form = cx.new(|cx| BookForm::new(Some(existing), window, cx));
+        let form = cx.new(|cx| BookForm::new(&self.book, window, cx));
         self.form = vec![cx.subscribe(&form, |this, _, _: &Saved<BookId>, cx| this.reload(cx))];
         open_form(form, tr!("form.edit_book"), tr!("common.save"), 640.0, window, cx);
     }

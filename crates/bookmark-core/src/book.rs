@@ -30,6 +30,41 @@ pub struct Book {
     pub updated_at: Timestamp,
 }
 
+/// What a book is made of. Decides how the opening of each chapter is labelled and how its
+/// text is set.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Division {
+    #[default]
+    Chapter,
+    Story,
+    Poem,
+    Scene,
+    Letter,
+    /// Of a diary.
+    Entry,
+}
+
+impl Division {
+    pub const ALL: [Self; 6] =
+        [Self::Chapter, Self::Story, Self::Poem, Self::Scene, Self::Letter, Self::Entry];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Chapter => "chapter",
+            Self::Story => "story",
+            Self::Poem => "poem",
+            Self::Scene => "scene",
+            Self::Letter => "letter",
+            Self::Entry => "entry",
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|division| division.as_str() == name)
+    }
+}
+
 /// The part of a book its author edits directly.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -42,6 +77,7 @@ pub struct BookDetails {
     pub style_guide: String,
     /// BCP 47 tag of the language the story is written in.
     pub language: String,
+    pub division: Division,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -226,6 +262,17 @@ mod tests {
         assert_eq!(book.details.title, "The Lighthouse");
         assert_eq!(book.details.language, "en");
         assert_eq!(book.cover.palette, 1);
+    }
+
+    #[test]
+    fn divisions_have_the_same_name_everywhere() {
+        for division in Division::ALL {
+            assert_eq!(Division::from_name(division.as_str()), Some(division));
+            assert_eq!(serde_json::to_value(division).unwrap(), division.as_str());
+        }
+        // Books saved before divisions existed are made of chapters.
+        let details: BookDetails = serde_json::from_str(r#"{"title":"Salt"}"#).unwrap();
+        assert_eq!(details.division, Division::Chapter);
     }
 
     #[test]

@@ -8,6 +8,7 @@
 //! - [`prompt`]: what the model knows about the book when a run starts.
 
 mod args;
+mod beginning;
 mod draft;
 pub mod events;
 mod prompt;
@@ -16,6 +17,7 @@ pub mod skills;
 mod text;
 mod tools;
 
+pub use beginning::START_BOOK;
 pub use events::{AgentEvent, Change, ProseMode};
 pub use run::{Agent, RunRequest};
 pub use skills::{Skill, SkillInfo, SkillRegistry};

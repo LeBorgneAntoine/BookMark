@@ -10,7 +10,7 @@ use std::{
 
 use async_trait::async_trait;
 use bookmark_agent::{
-    Agent, AgentEvent, RunRequest, SkillRegistry,
+    Agent, AgentEvent, RunRequest, START_BOOK, SkillRegistry,
     events::{Change, ProseMode},
 };
 use bookmark_core::{
@@ -19,7 +19,7 @@ use bookmark_core::{
         ChatRequest, Completion, FinishReason, GeneratedImage, ImageModel, ImageRequest, Message,
         StreamEvent, StreamSink, TextModel, ToolCall,
     },
-    book::{Book, BookDetails},
+    book::{Book, BookDetails, Division},
     context::ContextKind,
     settings::AiSettings,
 };
@@ -394,4 +394,80 @@ async fn a_run_stops_at_the_step_limit() {
     world.chapter("Dusk", "x");
     let events = world.run(world.request()).await;
     assert!(matches!(events.last(), Some(AgentEvent::Finished { step_limit_reached: true, .. })));
+}
+
+fn begin(world: &World) -> RunRequest {
+    RunRequest { skill: Some(START_BOOK.into()), ..world.request() }
+}
+
+#[tokio::test]
+async fn a_book_begun_half_way_is_finished() {
+    let world = World::new(vec![
+        Turn::Call(vec![(
+            "update_book",
+            json!({"title": "Nine Times", "genre": "Comedy", "synopsis": "An examiner.", "language": "fr", "division": "story"}),
+        )]),
+        // A small model that stops too early, twice.
+        Turn::Say("Here is your book!"),
+        Turn::Call(vec![
+            ("save_context", json!({"kind": "character", "name": "Odile", "summary": "Examiner"})),
+            ("create_chapter", json!({"title": "Tuesday", "summary": "He fails."})),
+            ("write_chapter", json!({"chapter": 1, "content": "He thanked her."})),
+        ]),
+        Turn::Say("Done."),
+        Turn::Call(vec![("create_cover", json!({"prompt": "A dented car"}))]),
+        Turn::Say("It is ready."),
+    ]);
+    let events = world.run(begin(&world)).await;
+    assert!(matches!(events.last(), Some(AgentEvent::Finished { step_limit_reached: false, .. })));
+
+    let book = world.library.book(&world.book.id).unwrap();
+    assert_eq!((book.details.title.as_str(), book.details.language.as_str()), ("Nine Times", "fr"));
+    assert_eq!(book.details.division, Division::Story);
+    assert!(book.cover.image.is_some());
+    assert_eq!(world.content(0), "He thanked her.");
+
+    let requests = world.script.requests.lock().unwrap();
+    let Message::System(system) = &requests[0].messages[0] else { panic!("no system prompt") };
+    assert!(system.contains("# Drawn by lot") && system.contains("the trouble: "));
+    assert!(system.contains("# Starting a book"));
+    let reminder = |index: usize| match requests[index].messages.last() {
+        Some(Message::User(text)) => text.clone(),
+        other => panic!("no reminder: {other:?}"),
+    };
+    assert!(reminder(2).contains("save_context") && !reminder(2).contains("update_book"));
+    assert!(reminder(4).contains("create_cover") && !reminder(4).contains("write_chapter"));
+    drop(requests);
+
+    // One entry for the author, undone in one go.
+    let conversation = world.library.conversation(&world.book.id).unwrap();
+    assert_eq!(conversation.len(), 2);
+    world.library.restore(&world.book.id, conversation[1].checkpoint.as_ref().unwrap()).unwrap();
+    assert_eq!(world.library.book(&world.book.id).unwrap().details.title, "The Lamp");
+}
+
+#[tokio::test]
+async fn a_model_that_does_nothing_is_not_asked_forever() {
+    let world = World::new(vec![Turn::Say("What genre?"), Turn::Say(""), Turn::Say("Please?")]);
+    let events = world.run(begin(&world)).await;
+    assert!(matches!(events.last(), Some(AgentEvent::Finished { .. })));
+}
+
+#[tokio::test]
+async fn other_requests_end_when_the_model_says_so() {
+    let world = World::new(vec![Turn::Say("Noted.")]);
+    world.run(world.request()).await;
+    let requests = world.script.requests.lock().unwrap();
+    let Message::System(system) = &requests[0].messages[0] else { panic!("no system prompt") };
+    assert!(!system.contains("Drawn by lot"));
+}
+
+#[tokio::test]
+async fn a_language_must_be_a_code() {
+    let world = World::new(vec![
+        Turn::Call(vec![("update_book", json!({"language": "French", "title": "Sel"}))]),
+        Turn::Say("Sorry."),
+    ]);
+    world.run(world.request()).await;
+    assert_eq!(world.library.book(&world.book.id).unwrap().details.title, "The Lamp");
 }
