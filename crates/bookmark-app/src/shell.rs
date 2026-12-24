@@ -19,10 +19,11 @@ use gpui_component::{
 use crate::{
     book::{
         BookView, Loaded,
-        stage::{self, FirstPage, LastPage, NextPage, PreviousPage},
+        stage::{self, FirstPage, LastPage, NextPage, PreviousPage, StopEditing},
     },
     dialogs::report,
     library::LibraryView,
+    passage::Passage,
     services::services,
     session,
     settings::{Page, SettingsView},
@@ -52,8 +53,12 @@ pub struct Shell {
     /// Books left while an agent was still writing in them.
     working: Vec<Entity<BookView>>,
     settings: Option<Entity<SettingsView>>,
+    /// The book between the shelf and the reader.
+    passage: Option<Passage>,
     /// Changes with every move, so each view fades in once.
     moves: usize,
+    /// Whether the view fades in. It is already there after a passage.
+    fades: bool,
     title: SharedString,
     _subscriptions: Vec<Subscription>,
 }
@@ -82,6 +87,7 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("pageup", PreviousPage, stage),
         KeyBinding::new("home", FirstPage, stage),
         KeyBinding::new("end", LastPage, stage),
+        KeyBinding::new("escape", StopEditing, stage),
         KeyBinding::new("ctrl-,", OpenSettings, None),
         KeyBinding::new("escape", Leave, Some("Settings")),
         KeyBinding::new("ctrl-q", Quit, None),
@@ -107,7 +113,9 @@ impl Shell {
             book: None,
             working: Vec::new(),
             settings: None,
+            passage: None,
             moves: 0,
+            fades: true,
             title: SharedString::default(),
             _subscriptions: subscriptions,
         }
@@ -129,15 +137,32 @@ impl Shell {
                 }
             }
             Destination::Library => {
-                self.settings = None;
+                let from_book = self.settings.take().is_none();
+                let book = self.book.clone().filter(|_| from_book && !cx.reduce_motion());
                 self.close_book(window, cx);
                 self.library.update(cx, |library, cx| library.reload(cx));
                 self.library.focus_handle(cx).focus(window, cx);
+                if let Some(book) = book {
+                    self.send_to_shelf(book, cx);
+                    return;
+                }
             }
             Destination::Book(id) => {
                 self.settings = None;
                 let same = self.book.as_ref().is_some_and(|book| *book.read(cx).id() == id);
                 if !same {
+                    if let Some(passage) =
+                        self.passage.as_mut().filter(|passage| *passage.id() == id)
+                    {
+                        // It was on its way back.
+                        let book = passage.book().clone();
+                        self.working.retain(|other| *other != book);
+                        passage.turn_back(cx);
+                        book.focus_handle(cx).focus(window, cx);
+                        self.book = Some(book);
+                        cx.notify();
+                        return;
+                    }
                     self.close_book(window, cx);
                     self.open_book(id, None, window, cx);
                     return;
@@ -150,8 +175,62 @@ impl Shell {
                 return;
             }
         }
+        self.end_passage(cx);
+        self.appear(cx);
+    }
+
+    /// Fades the view in.
+    fn appear(&mut self, cx: &mut Context<Self>) {
         self.moves += 1;
+        self.fades = true;
         cx.notify();
+    }
+
+    /// Shows a book, which comes from its place on the shelf when it is in sight.
+    fn show_book(&mut self, book: Entity<BookView>, window: &mut Window, cx: &mut Context<Self>) {
+        self.end_passage(cx);
+        book.focus_handle(cx).focus(window, cx);
+        let id = book.read(cx).id().clone();
+        let library = self.library.read(cx);
+        let start = library.summary(&id).cloned().zip(library.place(&id));
+        self.book = Some(book.clone());
+        match start.filter(|_| !cx.reduce_motion()) {
+            Some((summary, from)) => {
+                self.library.update(cx, |library, cx| library.set_away(Some(id), cx));
+                self.passage = Some(Passage::to_reader(summary, book, from, cx));
+                self.fades = false;
+                cx.notify();
+            }
+            None => {
+                // It may have been closed on its way to the shelf.
+                book.update(cx, |book, cx| book.open(cx));
+                self.appear(cx);
+            }
+        }
+    }
+
+    fn send_to_shelf(&mut self, book: Entity<BookView>, cx: &mut Context<Self>) {
+        match self.passage.as_mut().filter(|passage| *passage.book() == book) {
+            Some(passage) => passage.turn_back(cx),
+            None => {
+                self.end_passage(cx);
+                let summary = book.read(cx).summary();
+                self.library.update(cx, |library, cx| {
+                    library.forget_places();
+                    library.set_away(Some(summary.id.clone()), cx);
+                });
+                self.passage = Some(Passage::to_shelf(summary, book, cx));
+            }
+        }
+        self.fades = false;
+        cx.notify();
+    }
+
+    fn end_passage(&mut self, cx: &mut Context<Self>) {
+        if let Some(passage) = self.passage.take() {
+            passage.finish(cx);
+            self.library.update(cx, |library, cx| library.set_away(None, cx));
+        }
     }
 
     fn open_book(
@@ -163,10 +242,7 @@ impl Shell {
     ) {
         if let Some(at) = self.working.iter().position(|book| *book.read(cx).id() == id) {
             let book = self.working.remove(at);
-            book.focus_handle(cx).focus(window, cx);
-            self.book = Some(book);
-            self.moves += 1;
-            cx.notify();
+            self.show_book(book, window, cx);
             return;
         }
         let services = services(cx);
@@ -176,13 +252,10 @@ impl Shell {
             let _ = this.update_in(cx, |this, window, cx| match loaded {
                 Ok(loaded) => {
                     let book = cx.new(|cx| BookView::new(loaded, window, cx));
-                    book.focus_handle(cx).focus(window, cx);
+                    this.show_book(book.clone(), window, cx);
                     if let Some(idea) = idea {
                         book.update(cx, |book, cx| book.begin(&idea, window, cx));
                     }
-                    this.book = Some(book);
-                    this.moves += 1;
-                    cx.notify();
                 }
                 Err(error) => report(&error, window, cx),
             });
@@ -208,8 +281,7 @@ impl Shell {
                 None => self.library.focus_handle(cx),
             };
             focus.focus(window, cx);
-            self.moves += 1;
-            cx.notify();
+            self.appear(cx);
         }
     }
 
@@ -246,6 +318,13 @@ impl Shell {
 
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if let Some(passage) = &mut self.passage {
+            if passage.advance(&self.library, cx) {
+                window.request_animation_frame();
+            } else {
+                self.end_passage(cx);
+            }
+        }
         let t = cx.tokens();
         let labels = [
             tr!("window.minimize"),
@@ -285,8 +364,20 @@ impl Render for Shell {
             ),
             (None, None) => (bar.right(settings_button()), self.library.clone().into_any_element()),
         };
+        // The view it comes from stays under the other until that one is there.
+        let below = self.passage.as_ref().map(|passage| {
+            let below = match passage.is_opening() {
+                true => self.library.clone().into_any_element(),
+                false => passage.book().clone().into_any_element(),
+            };
+            (below, passage.unveiled().max(0.004))
+        });
+        let travelling =
+            self.passage.as_ref().map(|passage| passage.render(&self.library, window, cx));
+        let area = div().flex_1().min_h_0().w_full().relative();
         v_flex()
             .size_full()
+            .relative()
             .bg(t.base)
             .text_color(t.text)
             .on_action(cx.listener(|_, _: &OpenSettings, window, cx| {
@@ -295,10 +386,23 @@ impl Render for Shell {
             .on_action(cx.listener(|this, _: &Leave, window, cx| this.leave_settings(window, cx)))
             .on_action(cx.listener(|_, _: &Quit, window, _| window.remove_window()))
             .child(bar)
-            .child(div().flex_1().min_h_0().w_full().relative().child(view).with_animation(
-                ("view", self.moves),
-                Animation::new(FADE).with_easing(ease_out),
-                |this, t| this.opacity(t).pt(px(10.0 * (1.0 - t))),
-            ))
+            .child(match (below, self.fades) {
+                (Some((below, seen)), _) => area
+                    .child(div().absolute().size_full().child(below))
+                    .child(
+                        div().size_full().relative().bg(t.base).occlude().opacity(seen).child(view),
+                    )
+                    .into_any_element(),
+                (None, true) => area
+                    .child(view)
+                    .with_animation(
+                        ("view", self.moves),
+                        Animation::new(FADE).with_easing(ease_out),
+                        |this, t| this.opacity(t).pt(px(10.0 * (1.0 - t))),
+                    )
+                    .into_any_element(),
+                (None, false) => area.child(view).into_any_element(),
+            })
+            .children(travelling)
     }
 }

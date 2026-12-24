@@ -1,5 +1,3 @@
-use std::sync::Arc;
-
 use bookmark_core::{Error, ai::ModelInfo};
 use bookmark_ui::{
     ActiveTokens as _, Choice, ChoiceEvent, ChoiceState, Dropdown, IconName, Row, Section,
@@ -19,7 +17,7 @@ use gpui_component::{
     v_flex,
 };
 
-use super::{KeyState, Models, SettingsView, appearance::pick};
+use super::{KeyState, Models, SettingsView, appearance::pick, prices};
 use crate::{
     dialogs::{inform, report},
     i18n::{describe, dollars},
@@ -39,81 +37,84 @@ pub(super) fn model_choices(
 ) -> Entity<ChoiceState> {
     let choices = models
         .iter()
-        .map(|model| Choice::new(model.id.clone(), format!("{} — {}", model.name, model.id)))
+        .map(|model| {
+            Choice::new(model.id.clone(), format!("{} — {}", model.name, model.id))
+                .details(prices::columns(model.price))
+        })
         .collect();
     choose(choices, current, true, window, cx)
 }
 
 /// What a model costs, as far as it is known.
 fn price(models: &Models, id: &str) -> SharedString {
+    let known = match models {
+        Models::Ready(models) => models.iter().find(|model| model.id == id),
+        _ => None,
+    };
+    known.map_or_else(|| missing_price(models), |model| prices::sentence(model.price))
+}
+
+/// Why there is no price for a model that `models` should have.
+pub(super) fn missing_price(models: &Models) -> SharedString {
     match models {
         Models::Loading => tr!("ai.loading_models"),
         Models::Failed => tr!("ai.no_models"),
-        Models::Ready(models) => {
-            let Some(model) = models.iter().find(|model| model.id == id) else {
-                return tr!("ai.unknown_model");
-            };
-            match (model.input_price, model.output_price) {
-                (Some(input), Some(output)) => {
-                    tr!("ai.price", input = dollars(input), output = dollars(output))
-                }
-                _ => tr!("ai.variable_price"),
-            }
-        }
+        Models::Ready(_) => tr!("ai.unknown_model"),
     }
 }
 
 impl SettingsView {
-    pub(super) fn watch_models(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let text = cx.subscribe_in(&self.text_model, window, |_, _, event: &ChoiceEvent, _, cx| {
-            if let ChoiceEvent::Confirm(Some(id)) = event {
-                let id = id.to_string();
-                change(cx, |settings| settings.ai.text_model = id);
-            }
-        });
-        let image =
+    fn watch_text_model(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let watch =
+            cx.subscribe_in(&self.text_model, window, |_, _, event: &ChoiceEvent, _, cx| {
+                if let ChoiceEvent::Confirm(Some(id)) = event {
+                    let id = id.to_string();
+                    change(cx, |settings| settings.ai.text_model = id);
+                }
+            });
+        self._subscriptions.push(watch);
+    }
+
+    fn watch_image_model(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let watch =
             cx.subscribe_in(&self.image_model, window, |_, _, event: &ChoiceEvent, _, cx| {
                 if let ChoiceEvent::Confirm(Some(id)) = event {
                     let id = id.to_string();
                     change(cx, |settings| settings.ai.image_model = id);
                 }
             });
-        self._subscriptions.extend([text, image]);
+        self._subscriptions.push(watch);
     }
 
-    /// Asks OpenRouter which models exist. No key is needed.
+    /// Asks OpenRouter which models exist and what they cost. No key is needed. Pictures take
+    /// longer, because each model has to be asked for its price: writers do not wait for them.
     pub(super) fn load_models(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.text_models = Models::Loading;
         self.image_models = Models::Loading;
         let services = services(cx);
         let router = services.openrouter.clone();
-        let models = services
-            .spawn(async move { tokio::join!(router.text_models(), router.image_models()) });
+        let text = services.spawn(async move { router.text_models().await });
+        let router = services.openrouter.clone();
+        let image = services.spawn(async move { router.image_models().await });
         cx.spawn_in(window, async move |this, cx| {
-            let Ok((text, image)) = models.await else { return };
+            let Ok(text) = text.await else { return };
             let _ = this.update_in(cx, |this, window, cx| {
-                let current = settings(cx).ai.clone();
-                match text {
-                    Ok(models) => {
-                        this.text_model = model_choices(&models, &current.text_model, window, cx);
-                        this.text_models = Models::Ready(Arc::new(models));
-                    }
-                    Err(error) => {
-                        tracing::warn!(%error, "text models could not be listed");
-                        this.text_models = Models::Failed;
-                    }
+                let current = settings(cx).ai.text_model.clone();
+                this.text_models = Models::from(text);
+                if let Models::Ready(models) = &this.text_models {
+                    this.text_model = model_choices(models, &current, window, cx);
+                    this.watch_text_model(window, cx);
                 }
-                match image {
-                    Ok(models) => {
-                        this.image_model = model_choices(&models, &current.image_model, window, cx);
-                        this.image_models = Models::Ready(Arc::new(models));
-                    }
-                    Err(error) => {
-                        tracing::warn!(%error, "image models could not be listed");
-                        this.image_models = Models::Failed;
-                    }
+                cx.notify();
+            });
+            let Ok(image) = image.await else { return };
+            let _ = this.update_in(cx, |this, window, cx| {
+                let current = settings(cx).ai.image_model.clone();
+                this.image_models = Models::from(image);
+                if let Models::Ready(models) = &this.image_models {
+                    this.image_model = model_choices(models, &current, window, cx);
+                    this.watch_image_model(window, cx);
                 }
-                this.watch_models(window, cx);
                 cx.notify();
             });
         })
@@ -135,7 +136,10 @@ impl SettingsView {
             let Ok(result) = check.await else { return };
             let _ = this.update(cx, |this, cx| {
                 this.key_state = match result {
-                    Ok(Some(info)) => KeyState::Valid(info),
+                    Ok(Some(info)) => {
+                        this.load_credits(cx);
+                        KeyState::Valid(info)
+                    }
                     Ok(None) => KeyState::Missing,
                     Err(error) => KeyState::Problem(error),
                 };
@@ -166,6 +170,7 @@ impl SettingsView {
                 match result {
                     Ok(info) => {
                         this.key_state = KeyState::Valid(info);
+                        this.load_credits(cx);
                         this.key.update(cx, |key, cx| key.set_value("", window, cx));
                         inform(tr!("ai.key_saved"), window, cx);
                     }

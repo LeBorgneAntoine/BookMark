@@ -8,6 +8,7 @@ use crate::{
     id::{BookId, ChapterId, CheckpointId, ImageId},
     image::ImageFormat,
     settings::Settings,
+    spending::Expense,
 };
 
 /// Persistence of books. Implementations only store and load: the rules live in
@@ -47,6 +48,12 @@ pub trait BookStore: Send + Sync {
 pub trait SettingsStore: Send + Sync {
     fn load(&self) -> Result<Settings>;
     fn save(&self, settings: &Settings) -> Result<()>;
+}
+
+/// The record of what requests cost.
+pub trait ExpenseStore: Send + Sync {
+    fn load(&self) -> Result<Vec<Expense>>;
+    fn add(&self, expenses: &[Expense]) -> Result<()>;
 }
 
 /// Keeps the API key in the operating system's credential vault.

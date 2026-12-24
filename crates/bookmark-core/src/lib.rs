@@ -13,6 +13,7 @@ pub mod image;
 pub mod library;
 pub mod ports;
 pub mod settings;
+pub mod spending;
 
 pub use error::{Error, Result};
 pub use library::Library;

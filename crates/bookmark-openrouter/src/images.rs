@@ -7,22 +7,20 @@ use bookmark_core::{
 use serde::Deserialize;
 use serde_json::json;
 
-use crate::client::{OpenRouter, json as read_json, send};
+use crate::{
+    client::{OpenRouter, json as read_json, send},
+    usage::UsageEntry,
+};
 
 #[derive(Deserialize)]
 struct ImageResponse {
     data: Vec<ImageData>,
-    usage: Option<Usage>,
+    usage: Option<UsageEntry>,
 }
 
 #[derive(Deserialize)]
 struct ImageData {
     b64_json: String,
-}
-
-#[derive(Deserialize)]
-struct Usage {
-    cost: Option<f64>,
 }
 
 #[async_trait]
@@ -59,7 +57,7 @@ impl ImageModel for OpenRouter {
         let bytes = STANDARD
             .decode(encoded)
             .map_err(|error| Error::Provider(format!("unreadable image: {error}")))?;
-        Ok(GeneratedImage { bytes, cost: response.usage.and_then(|u| u.cost).unwrap_or(0.0) })
+        Ok(GeneratedImage { bytes, usage: response.usage.unwrap_or_default().into() })
     }
 }
 

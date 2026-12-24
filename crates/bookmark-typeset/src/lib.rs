@@ -23,7 +23,9 @@ pub use image::RgbaImage;
 pub use markdown::{Block, BlockKind, parse};
 pub use page::{Page, Rect, Side};
 pub use render::{Color, PageLook, Place};
-pub use typesetter::{BookFont, Entry, Images, Margins, NoImages, Opening, PageStyle, Typesetter};
+pub use typesetter::{
+    BookFont, Closing, Entry, Images, Margins, NoImages, Opening, PageStyle, Typesetter,
+};
 
 pub const PAGE_WIDTH: f32 = 480.0;
 pub const PAGE_HEIGHT: f32 = 690.0;

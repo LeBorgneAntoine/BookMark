@@ -7,5 +7,6 @@ mod chat;
 mod client;
 mod images;
 mod sse;
+mod usage;
 
 pub use client::OpenRouter;

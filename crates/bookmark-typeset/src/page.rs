@@ -117,6 +117,11 @@ impl Page {
             .and_then(|placed| placed.block)
     }
 
+    /// Where the text stops.
+    pub fn bottom(&self) -> f32 {
+        self.lines.last().map_or(0.0, |placed| placed.y + placed.line.height)
+    }
+
     /// The part of the page a block takes.
     pub fn block_area(&self, block: usize) -> Option<Rect> {
         let mut lines = self.lines.iter().filter(|placed| placed.block == Some(block));
@@ -132,6 +137,33 @@ impl Page {
             .iter()
             .find(|placed| (placed.y..placed.y + placed.line.height).contains(&y))
             .and_then(|placed| placed.entry)
+    }
+
+    /// What is printed for an entry, with its frame.
+    pub fn entry_area(&self, entry: usize) -> Option<Rect> {
+        let printed = self.lines.iter().filter(|placed| placed.entry == Some(entry));
+        let areas = printed.filter_map(|placed| match &placed.line.content {
+            Content::Text { glyphs, .. } => {
+                let (first, last) = (glyphs.first()?, glyphs.last()?);
+                Some(Rect {
+                    x: first.shape.x,
+                    y: placed.y,
+                    width: last.shape.x + last.shape.w - first.shape.x,
+                    height: placed.line.height,
+                })
+            }
+            Content::Rule { rect } => Some(Rect { y: placed.y + rect.y, ..*rect }),
+            _ => None,
+        });
+        areas.reduce(|a, b| {
+            let (x, y) = (a.x.min(b.x), a.y.min(b.y));
+            Rect {
+                x,
+                y,
+                width: (a.x + a.width).max(b.x + b.width) - x,
+                height: (a.y + a.height).max(b.y + b.height) - y,
+            }
+        })
     }
 
     /// Whether drawing `other` would give the same image. Only recognises lines that come

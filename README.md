@@ -16,15 +16,15 @@ BookMark tells you when a new version exists and installs it when you agree. Upd
 
 ## Start
 
-1. Get a key from [OpenRouter](https://openrouter.ai/keys) and paste it in **Settings › Artificial intelligence**. OpenRouter charges you for what you use, and BookMark shows the cost of each request.
-2. Choose a writer and an illustrator among OpenRouter's models.
+1. Get a key from [OpenRouter](https://openrouter.ai/keys) and paste it in **Settings › Artificial intelligence**. OpenRouter charges you for what you use, and BookMark shows the cost of each request, and the total in **Settings › Spending**.
+2. Choose a writer and an illustrator among OpenRouter's models. The lists show their prices.
 3. Choose **New book** and write your idea, with characters if you have some. The AI fills in what you leave empty, writes the first pages and draws the cover.
 
 ## What it does
 
 - **A real book.** Two pages of textured paper that curl under the mouse, justified and hyphenated text, drop caps, a table of contents.
-- **Writing you direct.** Select a passage to rewrite, expand, shorten or illustrate it. Double-click a paragraph to edit it yourself, or open the whole chapter as a manuscript. Everything the AI changes can be undone.
-- **Story memory.** Characters, places, relationships, events, objects, rules of the world and notes. The AI reads it before it writes, and adds to it.
+- **Writing you direct.** Turn on edit mode, then click a paragraph to change it, or select a passage to have it rewritten, expanded, shortened or illustrated. Or open the whole chapter as a manuscript. Everything the AI changes can be undone.
+- **Story memory.** Characters, places, relationships, events, objects, rules of the world and notes. The AI reads it before it writes, and adds to it. It stays closed, behind a warning, so that it spoils nothing.
 - **Skills.** Instructions that teach the AI how to begin a book, hold a reader, plant a twist, write dialogue, polish, illustrate and more. They are lessons with steps and examples, so that small, cheap models can follow them. Add your own as Markdown files: see [Writing skills](docs/SKILLS.md).
 - **Your look.** Three themes, accents, six typefaces, paper colours and texture, margins, text size, page-turn effects.
 - **English and French**, and each book has its own language.
@@ -33,7 +33,7 @@ BookMark tells you when a new version exists and installs it when you agree. Upd
 
 ## Your data
 
-Books are plain JSON and Markdown files in `Documents\BookMark`. BookMark sends them nowhere, except for what a request to the AI needs, which goes to OpenRouter and to the model you chose. If OneDrive backs up your Documents folder, it backs up your books too. The key is kept in the Windows credential manager. There is no telemetry.
+Books are plain JSON and Markdown files in `Documents\BookMark`. BookMark sends them nowhere, except for what a request to the AI needs, which goes to OpenRouter and to the model you chose. If OneDrive backs up your Documents folder, it backs up your books too. The key is kept in the Windows credential manager. What each request cost is noted in `%APPDATA%\BookMark\expenses.jsonl`, for the Spending page. There is no telemetry.
 
 ## Keyboard
 

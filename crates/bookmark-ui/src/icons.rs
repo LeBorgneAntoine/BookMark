@@ -22,6 +22,7 @@ icon_assets!(
         ChevronRight,
         ChevronUp,
         CircleStop,
+        Coins,
         Download,
         Ellipsis,
         ExternalLink,

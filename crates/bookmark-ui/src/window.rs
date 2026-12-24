@@ -79,7 +79,7 @@ impl RenderOnce for TopBar {
             .h(px(46.0))
             .pl_3()
             .bg(t.base)
-            .border_color(gpui::transparent_black())
+            .border_color(t.line)
             .child(
                 h_flex()
                     .relative()

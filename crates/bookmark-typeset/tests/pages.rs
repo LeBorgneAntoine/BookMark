@@ -5,8 +5,8 @@
 use std::{path::PathBuf, sync::Arc};
 
 use bookmark_typeset::{
-    BlockKind, Color, Cover, Entry, Images, NoImages, Opening, PAGE_WIDTH, Page, PageLook,
-    PageStyle, Place, RgbaImage, Side, Typesetter,
+    BlockKind, Closing, Color, Cover, Entry, Images, Margins, NoImages, Opening, PAGE_WIDTH, Page,
+    PageLook, PageStyle, Place, RgbaImage, Side, Typesetter,
 };
 
 fn at(number: usize, folio: Option<&str>) -> Place<'_> {
@@ -121,6 +121,37 @@ fn writing_at_the_end_leaves_earlier_pages_untouched() {
     let last = before.len() - 1;
     assert!(before[..last].iter().zip(&after).all(|(a, b)| a.is_same(b)));
     assert!(!before[last].is_same(&after[last]));
+}
+
+#[test]
+fn the_closing_page_offers_its_choices_one_below_the_other() {
+    let mut typesetter = Typesetter::new();
+    let closing = Closing {
+        heading: "Et maintenant ?",
+        note: "L’histoire s’arrête ici pour l’instant.",
+        choices: &[
+            ("Continuer l’histoire", "L’IA écrit la suite"),
+            ("La terminer ici", "L’IA écrit la fin"),
+        ],
+        aside: "C’était déjà la fin",
+    };
+    for style in [
+        french(),
+        PageStyle { margins: Margins::Wide, font_size: 22.0, line_height: 1.9, ..french() },
+    ] {
+        let area = style.text_area(Side::Left);
+        let page = typesetter.closing_page(&style, &closing);
+        let areas: Vec<_> = (0..3).map(|entry| page.entry_area(entry).unwrap()).collect();
+        assert!(page.entry_area(3).is_none());
+        for (entry, rect) in areas.iter().enumerate() {
+            assert!(rect.x >= 0.0 && rect.x + rect.width <= area.width, "{rect:?}");
+            assert!(rect.y + rect.height <= area.height, "{rect:?} is below the page");
+            assert_eq!(page.entry_at(rect.y + rect.height / 2.0), Some(entry));
+        }
+        assert!(areas.windows(2).all(|pair| pair[0].y + pair[0].height < pair[1].y));
+        let image = typesetter.render(Some(&page), &style, LOOK, at(9, None), 2.0, &NoImages);
+        write(&format!("closing-{}", style.font_size), &image);
+    }
 }
 
 #[test]

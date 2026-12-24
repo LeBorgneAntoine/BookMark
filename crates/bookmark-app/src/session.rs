@@ -14,7 +14,6 @@ struct Session {
     /// Left, top, width and height.
     window: Option<[f32; 4]>,
     maximized: bool,
-    context_closed: bool,
     /// Last spread read, by book.
     places: HashMap<String, i32>,
 }
@@ -126,12 +125,4 @@ pub fn remember_place(book: &BookId, spread: i32, cx: &mut App) {
     change(cx, |session| {
         session.places.insert(book.as_str().to_owned(), spread);
     });
-}
-
-pub fn context_open(cx: &App) -> bool {
-    !cx.global::<SessionStore>().session.context_closed
-}
-
-pub fn remember_context(open: bool, cx: &mut App) {
-    change(cx, |session| session.context_closed = !open);
 }

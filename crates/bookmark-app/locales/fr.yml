@@ -87,6 +87,9 @@ contents:
 context:
   title: Mémoire de l’histoire
   add: Ajouter à la mémoire
+  spoilers: Peut contenir des spoilers
+  spoilers_hint: "Des secrets, des relations et la suite de l’histoire peuvent se trouver ici."
+  reveal: Afficher quand même
   empty: Rien à retenir pour l’instant
   empty_hint: "Personnages, lieux, relations : l’IA connaît tout ce que vous ajoutez ici quand elle écrit. Elle la complète aussi."
   name: Nom
@@ -125,6 +128,9 @@ context:
 book:
   menu: Livre et couverture
   begin: Laisser l’IA commencer ce livre
+  edit: Modifier le texte
+  edit_hint: Cliquez sur un paragraphe pour le modifier, ou sélectionnez un passage
+  edit_done: Terminé
   manuscript: Modifier tout le chapitre
   edit_paragraph: Modifier le paragraphe
   write_here: Écrivez ici, ou laissez faire l’IA depuis le message ci-dessous.
@@ -144,6 +150,18 @@ page:
   letter: "Lettre %{number}"
   contents: Table des matières
   invitation: "Ce livre n’a pas encore de mots.\n\nDites à l’IA, ci-dessous, quelle histoire vous avez en tête, ou ajoutez votre premier chapitre."
+  the_end: Fin
+closing:
+  title: Et maintenant ?
+  note: L’histoire s’arrête ici pour l’instant.
+  continue: Continuer l’histoire
+  continue_hint: L’IA écrit la suite
+  end: La terminer ici
+  end_hint: L’IA écrit la fin
+  finish: C’est déjà la fin
+  reopen: Rouvrir l’histoire
+  writing: La suite est en train de s’écrire…
+  writing_end: La fin est en train de s’écrire…
 prompt:
   label: Dites à l’IA quoi écrire
   placeholder: Racontez l’histoire que vous voulez… l’IA l’écrit
@@ -160,6 +178,8 @@ prompt:
   illustrate: Illustre ce passage.
   begin: "Commence ce livre : un titre, les personnages, les premières pages et une couverture."
   cover: Crée une couverture pour ce livre.
+  continue: "Continue l’histoire : écris le chapitre suivant, celui déjà prévu s’il n’a pas encore de texte. Décide toi-même de ce qui arrive."
+  end: "Écris la fin de cette histoire, dans le chapitre suivant : celui déjà prévu s’il n’a pas encore de texte. Réponds à la question que le livre posait au début, et décide toi-même comment. Le livre imprime « Fin » tout seul."
 talk:
   title: Conversation
   empty: "Rien pour l’instant. Essayez « Planifie une histoire en dix chapitres » ou « Écris le premier chapitre »."
@@ -179,6 +199,7 @@ settings:
   appearance: Apparence
   reading: Livre et lecture
   ai: Intelligence artificielle
+  spending: Dépenses
   skills: Compétences
   about: Mises à jour et à propos
 general:
@@ -262,6 +283,14 @@ ai:
   no_models: La liste des modèles n’a pas pu être chargée.
   unknown_model: Ce modèle n’est plus dans la liste d’OpenRouter.
   price: "%{input} par million de jetons lus, %{output} par million écrits"
+  price_cached: "%{input} par million de jetons lus (%{cached} à la relecture), %{output} par million écrits"
+  price_picture: "%{price} par image"
+  price_picture_from: "À partir de %{price} par image. Certaines tailles et options coûtent plus."
+  price_picture_tokens: "%{price} par million de jetons d’image"
+  each_picture: "%{price} / image"
+  each_million: "%{price} / M jetons"
+  free: Gratuit
+  free_hint: "Gratuit, dans la limite d’un nombre de demandes par jour."
   variable_price: Le prix dépend de la demande.
   writing: Écriture
   creativity: Créativité
@@ -283,6 +312,49 @@ ai:
   instructions_hint: "Pas de clichés. Ne jamais tuer le chien. Toujours finir un chapitre sur une question…"
   image_style: Style des images
   image_style_hint: "Encre et aquarelle, couleurs sourdes, aucun texte dans l’image…"
+spending:
+  refresh: Actualiser
+  add_credits: Ajouter des crédits
+  activity: Détails sur OpenRouter
+  balance: Reste sur le compte
+  today: Aujourd’hui
+  week: Cette semaine
+  month: Ce mois-ci
+  key_total: Depuis la création de la clé
+  account_hint: "Indiqué par OpenRouter pour votre clé, quelle que soit l’application qui l’utilise. Les jours, semaines et mois suivent le temps universel."
+  limit: Limite de la clé
+  limit_left: "%{left} restants sur %{limit}"
+  reset_daily: Repart à zéro chaque jour.
+  reset_weekly: Repart à zéro chaque semaine.
+  reset_monthly: Repart à zéro chaque mois.
+  reset_never: Ne repart pas à zéro.
+  free: Demandes aux modèles gratuits
+  free_hint: Autorisées par OpenRouter chaque jour.
+  free_used: "%{used} sur %{most} aujourd’hui"
+  here: Dépensé dans BookMark
+  here_hint: "Noté sur cet ordinateur après chaque réponse. Ce que vous arrêtez en cours de route peut être facturé quand même : seul OpenRouter le compte."
+  nothing: "Rien pour l’instant. Le coût de chaque demande s’additionnera ici."
+  total: Total
+  requests: Demandes
+  average: Demande moyenne
+  read: Jetons lus
+  written: Jetons écrits
+  last_days: "%{amount} sur les 30 derniers jours"
+  highest: "Jour le plus élevé : %{amount}"
+  day: "%{day} %{month}"
+  months: "janv. févr. mars avr. mai juin juil. août sept. oct. nov. déc."
+  on_day: "%{day} : %{amount}, %{requests}"
+  one_request: 1 demande
+  many_requests: "%{count} demandes"
+  models: Par modèle
+  books: Par livre
+  details: "%{requests} · %{input} jetons lus · %{output} écrits · %{average} chacune"
+  earlier: Avant l’existence de cette page
+  earlier_hint: "Retrouvé dans les conversations de vos livres, sans le modèle ni les jetons."
+  deleted: Livres supprimés
+  prices: Prix de vos modèles
+  context: "Peut garder %{tokens} jetons en tête à la fois."
+  model_page: Voir le modèle
 skill_page:
   about: "Les compétences apprennent à l’IA à bien faire une chose. Elle choisit la bonne pour chaque demande, ou vous la choisissez à côté du message."
   built_in: Fournies

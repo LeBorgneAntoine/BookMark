@@ -11,7 +11,9 @@ use gpui::{
     rems,
 };
 use gpui_component::{
-    Disableable as _, Icon, Sizable as _, h_flex,
+    Disableable as _, Icon, Sizable as _,
+    button::Button,
+    h_flex,
     menu::{DropdownMenu as _, PopupMenuItem},
     v_flex,
 };
@@ -52,6 +54,7 @@ impl BookView {
                     )
                 })
             });
+        let hidden = !self.context_revealed && !self.context.is_empty();
         let mut groups = Vec::new();
         for kind in ContextKind::ALL {
             let mut entries: Vec<_> =
@@ -78,10 +81,12 @@ impl BookView {
                     .flex_none()
                     .justify_between()
                     .child(div().font_weight(FontWeight::SEMIBOLD).child(tr!("context.title")))
-                    .child(add),
+                    .when(!hidden, |this| this.child(add)),
             )
             .map(|this| {
-                if groups.is_empty() {
+                if hidden {
+                    this.child(self.spoiler_warning(cx))
+                } else if groups.is_empty() {
                     this.child(div().pt(px(70.0)).child(empty_state(
                         IconName::Brain,
                         tr!("context.empty"),
@@ -102,6 +107,30 @@ impl BookView {
                 }
             })
             .text_color(t.text)
+    }
+
+    /// Stands in for the entries until the author asks for them.
+    fn spoiler_warning(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        v_flex()
+            .pt(px(70.0))
+            .items_center()
+            .gap_4()
+            .child(empty_state(
+                IconName::EyeOff,
+                tr!("context.spoilers"),
+                tr!("context.spoilers_hint"),
+                cx,
+            ))
+            .child(
+                Button::new("reveal-context")
+                    .small()
+                    .icon(Icon::new(IconName::Eye))
+                    .label(tr!("context.reveal"))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.context_revealed = true;
+                        cx.notify();
+                    })),
+            )
     }
 
     fn context_row(

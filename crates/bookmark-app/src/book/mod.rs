@@ -1,8 +1,10 @@
 //! Reading and writing one book.
 
 pub mod beginning;
+mod closing;
 mod contents;
 mod context;
+mod editing;
 pub mod forms;
 mod layout;
 mod manuscript;
@@ -21,7 +23,7 @@ use std::{
 use bookmark_agent::{AgentEvent, RunRequest, START_BOOK, SkillInfo};
 use bookmark_core::{
     Error, Library, Result,
-    book::{Book, ChapterMeta, Division},
+    book::{Book, BookSummary, ChapterMeta, Division},
     context::ContextEntry,
     conversation::ConversationEntry,
     id::{BookId, ChapterId, CheckpointId},
@@ -39,6 +41,7 @@ use gpui_component::{
 };
 
 use self::{
+    closing::{Choice, Closing},
     forms::{BookForm, ChapterForm, Saved},
     layout::{Composer, Manuscript, ManuscriptChapter, spread_of},
     manuscript::ManuscriptEditor,
@@ -94,6 +97,8 @@ struct Run {
     followed: Option<i32>,
     /// Whether text has appeared on the pages.
     wrote: bool,
+    /// What was chosen on the closing page, when the run comes from there.
+    choice: Option<Choice>,
     _task: Task<()>,
 }
 
@@ -109,10 +114,15 @@ pub struct BookView {
     composing: bool,
     compose_again: bool,
     opened: bool,
+    /// Whether the book is on its way from the shelf, and has to stay closed.
+    travelling: bool,
     reloads: usize,
 
     contents_open: bool,
+    /// Closed whenever a book is opened: it may tell what the reader does not know yet.
     context_open: bool,
+    /// Whether the author chose to see it in spite of the warning. Asked again each time.
+    context_revealed: bool,
     talk_open: bool,
     manuscript: Option<Entity<ManuscriptEditor>>,
 
@@ -164,7 +174,8 @@ impl BookView {
             ];
         let mut view = Self {
             skills: services.skills().infos(),
-            context_open: session::context_open(cx),
+            context_open: false,
+            context_revealed: false,
             contents_open: false,
             talk_open: false,
             manuscript: None,
@@ -177,6 +188,7 @@ impl BookView {
             composing: false,
             compose_again: false,
             opened: false,
+            travelling: false,
             reloads: 0,
             prompt,
             skill: None,
@@ -195,6 +207,10 @@ impl BookView {
         &self.book.id
     }
 
+    pub fn summary(&self) -> BookSummary {
+        self.book.summary()
+    }
+
     pub fn is_running(&self) -> bool {
         self.run.is_some()
     }
@@ -210,13 +226,20 @@ impl BookView {
         let details = &self.book.details;
         let language = supported(&details.language);
         let draft = self.run.as_ref().and_then(|run| run.progress.draft.as_ref());
+        // The text being written takes the place of the page that asked for it.
+        let chapters = self.book.printed_chapters();
+        let last = chapters.last().map(|chapter| &chapter.id);
+        let closing = if draft.is_some_and(|draft| Some(&draft.chapter) == last) {
+            None
+        } else {
+            Closing::of(&self.book, self.run.as_ref().and_then(|run| run.choice))
+        };
         Manuscript {
+            closing,
             title: details.title.clone(),
             author: details.author.clone(),
             genre: details.genre.clone(),
-            chapters: self
-                .book
-                .chapters
+            chapters: chapters
                 .iter()
                 .enumerate()
                 .map(|(index, chapter)| {
@@ -244,6 +267,7 @@ impl BookView {
             return;
         }
         self.composing = true;
+        self.stage.update(cx, |stage, cx| stage.set_outdated(true, cx));
         let manuscript = self.manuscript_text();
         let style = book_style(settings(cx), &self.book.details);
         let composer = self.composer.clone();
@@ -262,6 +286,8 @@ impl BookView {
                 }
                 if std::mem::take(&mut this.compose_again) {
                     this.compose(cx);
+                } else {
+                    this.stage.update(cx, |stage, cx| stage.set_outdated(false, cx));
                 }
                 cx.notify();
             });
@@ -269,9 +295,41 @@ impl BookView {
         .detach();
     }
 
+    pub fn stage(&self) -> &Entity<Stage> {
+        &self.stage
+    }
+
+    /// The book comes from the shelf: it stays closed until [`Self::open`].
+    pub fn arrive(&mut self, cx: &mut Context<Self>) {
+        (self.travelling, self.opened) = (true, false);
+        self.stage.update(cx, |stage, cx| stage.arrive(cx));
+    }
+
+    /// The book is close enough to its place to open.
+    pub fn open(&mut self, cx: &mut Context<Self>) {
+        self.travelling = false;
+        // Otherwise it opens as soon as its pages are laid out.
+        if !self.stage.read(cx).layout().faces.is_empty()
+            && !std::mem::replace(&mut self.opened, true)
+        {
+            let place = session::place(&self.book.id, cx).unwrap_or(0).max(0);
+            self.stage.update(cx, |stage, cx| stage.go(place, cx));
+        }
+    }
+
+    /// The book goes back to the shelf.
+    pub fn depart(&mut self, cx: &mut Context<Self>) {
+        (self.travelling, self.opened) = (true, false);
+        self.stage.update(cx, |stage, cx| stage.depart(cx));
+        if let Some(run) = &mut self.run {
+            // The author may come back while the AI still writes.
+            run.followed = None;
+        }
+    }
+
     /// The book appears closed, then opens where the author left it.
     fn open_once(&mut self, cx: &mut Context<Self>) {
-        if std::mem::replace(&mut self.opened, true) {
+        if self.travelling || std::mem::replace(&mut self.opened, true) {
             return;
         }
         let place = session::place(&self.book.id, cx).unwrap_or(0).max(0);
@@ -286,7 +344,7 @@ impl BookView {
 
     /// Turns to the text being written, unless the author went to read something else.
     fn follow(&mut self, cx: &mut Context<Self>) {
-        if !settings(cx).book.follow_writing {
+        if self.travelling || !settings(cx).book.follow_writing {
             return;
         }
         let Some(run) = &mut self.run else { return };
@@ -324,8 +382,9 @@ impl BookView {
                 let spread = self.stage.read(cx).spread();
                 session::remember_place(&self.book.id, spread, cx);
             }
-            StageEvent::SelectionChanged => {}
+            StageEvent::SelectionChanged | StageEvent::ModeChanged => {}
             StageEvent::Act(action) => self.act(*action, window, cx),
+            StageEvent::Chosen(choice) => self.choose(*choice, window, cx),
             StageEvent::Edited { chapter, source, range, text } => {
                 self.save_edit(chapter, source, range, text, window, cx);
             }
@@ -428,6 +487,33 @@ impl BookView {
         self.start(prompt.into(), Some(skill.into()), window, cx);
     }
 
+    /// Does what the author chose on the closing page.
+    fn choose(&mut self, choice: Choice, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((prompt, skill)) = choice.request(self.book.details.division) else {
+            self.set_finished(choice == Choice::Finish, window, cx);
+            return;
+        };
+        if self.start(prompt.into(), Some(skill.into()), window, cx) {
+            if let Some(run) = &mut self.run {
+                run.choice = Some(choice);
+            }
+            self.compose(cx);
+        }
+    }
+
+    fn set_finished(&mut self, finished: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let services = services(cx);
+        let result = if services.is_busy(&self.book.id) {
+            Err(Error::Busy)
+        } else {
+            services.library.set_finished(&self.book.id, finished)
+        };
+        match result {
+            Ok(()) => self.reload(cx),
+            Err(error) => report(&error, window, cx),
+        }
+    }
+
     fn send(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let text = self.prompt.read(cx).value().trim().to_owned();
         if text.is_empty() || self.run.is_some() {
@@ -490,6 +576,7 @@ impl BookView {
             progress: Progress::new(prompt),
             followed: None,
             wrote: false,
+            choice: None,
             _task: task,
         });
         self.failure = None;
@@ -523,7 +610,17 @@ impl BookView {
                 Reaction::Reload => self.reload(cx),
                 Reaction::End(outcome) => {
                     // After writing, a line is enough: the text is what the author wants to see.
-                    let wrote = self.run.take().is_some_and(|run| run.wrote);
+                    let run = self.run.take();
+                    let ended = run.as_ref().is_some_and(|run| {
+                        run.choice == Some(Choice::End) && run.progress.has_written()
+                    });
+                    if ended && outcome == (Outcome::Finished { step_limit_reached: false }) {
+                        let finished = services(cx).library.set_finished(&self.book.id, true);
+                        if let Err(error) = finished {
+                            tracing::warn!(%error, "the book could not be marked as finished");
+                        }
+                    }
+                    let wrote = run.is_some_and(|run| run.wrote);
                     self.reply = wrote && matches!(outcome, Outcome::Finished { .. });
                     self.talk_open |= !self.reply;
                     self.failure = match outcome {
@@ -579,6 +676,26 @@ impl BookView {
         let form = cx.new(|cx| ChapterForm::new(self.book.id.clone(), chapter, window, cx));
         self.form = vec![cx.subscribe(&form, |this, _, _: &Saved<ChapterId>, cx| this.reload(cx))];
         open_form(form, title, confirm, 520.0, window, cx);
+    }
+
+    fn is_editing(&self, cx: &gpui::App) -> bool {
+        self.manuscript.is_none() && self.stage.read(cx).is_edit_mode()
+    }
+
+    fn toggle_editing(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.book.chapters.is_empty() {
+            self.edit_chapter(None, window, cx);
+            return;
+        }
+        let on = !self.is_editing(cx);
+        if self.manuscript.is_some() {
+            self.toggle_manuscript(window, cx);
+        }
+        self.stage.update(cx, |stage, cx| {
+            stage.set_edit_mode(on, cx);
+            window.focus(stage.focus_handle(), cx);
+        });
+        cx.notify();
     }
 
     fn toggle_manuscript(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -691,7 +808,13 @@ impl BookView {
             self.contents_open,
         ))
         .right(toggle_button(
-            icon_button("manuscript", IconName::SquarePen, tr!("book.manuscript"))
+            icon_button("edit", IconName::SquarePen, tr!("book.edit"))
+                .disabled(running)
+                .on_click(cx.listener(|this, _, window, cx| this.toggle_editing(window, cx))),
+            !running && self.is_editing(cx),
+        ))
+        .right(toggle_button(
+            icon_button("manuscript", IconName::Scroll, tr!("book.manuscript"))
                 .disabled(running)
                 .on_click(cx.listener(|this, _, window, cx| this.toggle_manuscript(window, cx))),
             self.manuscript.is_some(),
@@ -701,7 +824,7 @@ impl BookView {
             icon_button("context", IconName::PanelRight, tr!("context.title")).on_click(
                 cx.listener(|this, _, _, cx| {
                     this.context_open = !this.context_open;
-                    session::remember_context(this.context_open, cx);
+                    this.context_revealed &= !this.context_open;
                     cx.notify();
                 }),
             ),

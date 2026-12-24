@@ -23,7 +23,7 @@ async fn draw(context: &ToolContext<'_>, prompt: &str, shape: ImageShape) -> Res
     };
     let request = ImageRequest { model: model.clone(), prompt: full, shape };
     let image = context.images.generate(request).await?;
-    context.ledger.add_cost(image.cost);
+    context.charge(model, image.usage);
     context.prepare_change()?;
     context.library.add_image(context.book, &image.bytes, prompt, model)
 }

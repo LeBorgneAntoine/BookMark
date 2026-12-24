@@ -4,14 +4,16 @@ mod about;
 mod ai;
 mod appearance;
 mod general;
+mod prices;
 mod reading;
 mod skills;
+mod spending;
 
 use std::sync::Arc;
 
 use bookmark_core::{
     Error,
-    ai::{ApiKeyInfo, ModelInfo},
+    ai::{ApiKeyInfo, Credits, ModelInfo},
     settings::Settings,
 };
 use bookmark_ui::{ActiveTokens as _, ChoiceEvent, ChoiceState, IconName};
@@ -40,13 +42,21 @@ pub enum Page {
     Appearance,
     Reading,
     Ai,
+    Spending,
     Skills,
     About,
 }
 
 impl Page {
-    const ALL: [Self; 6] =
-        [Self::General, Self::Appearance, Self::Reading, Self::Ai, Self::Skills, Self::About];
+    const ALL: [Self; 7] = [
+        Self::General,
+        Self::Appearance,
+        Self::Reading,
+        Self::Ai,
+        Self::Spending,
+        Self::Skills,
+        Self::About,
+    ];
 
     fn title(self) -> SharedString {
         match self {
@@ -54,6 +64,7 @@ impl Page {
             Self::Appearance => tr!("settings.appearance"),
             Self::Reading => tr!("settings.reading"),
             Self::Ai => tr!("settings.ai"),
+            Self::Spending => tr!("settings.spending"),
             Self::Skills => tr!("settings.skills"),
             Self::About => tr!("settings.about"),
         }
@@ -65,6 +76,7 @@ impl Page {
             Self::Appearance => IconName::Palette,
             Self::Reading => IconName::BookOpenText,
             Self::Ai => IconName::Sparkles,
+            Self::Spending => IconName::Coins,
             Self::Skills => IconName::WandSparkles,
             Self::About => IconName::Download,
         }
@@ -87,6 +99,18 @@ enum Models {
     Failed,
 }
 
+impl From<bookmark_core::Result<Vec<ModelInfo>>> for Models {
+    fn from(answer: bookmark_core::Result<Vec<ModelInfo>>) -> Self {
+        match answer {
+            Ok(models) => Self::Ready(Arc::new(models)),
+            Err(error) => {
+                tracing::warn!(%error, "models could not be listed");
+                Self::Failed
+            }
+        }
+    }
+}
+
 pub struct SettingsView {
     focus: FocusHandle,
     page: Page,
@@ -99,6 +123,9 @@ pub struct SettingsView {
 
     key: Entity<InputState>,
     key_state: KeyState,
+    /// What is left on the account, when OpenRouter says.
+    credits: Option<Credits>,
+    spent: Option<spending::Spent>,
     text_models: Models,
     image_models: Models,
     text_model: Entity<ChoiceState>,
@@ -195,6 +222,8 @@ impl SettingsView {
             preview_again: false,
             key,
             key_state: KeyState::Unknown,
+            credits: None,
+            spent: None,
             text_models: Models::Loading,
             image_models: Models::Loading,
             text_model,
@@ -205,9 +234,9 @@ impl SettingsView {
             skills: crate::services::services(cx).skills(),
             _subscriptions: subscriptions,
         };
-        view.watch_models(window, cx);
         view.load_models(window, cx);
         view.check_key(window, cx);
+        view.load_spending(cx);
         view.draw_preview(cx);
         cx.on_release(|this, cx| {
             if let Some(image) = this.preview.take() {
@@ -220,6 +249,10 @@ impl SettingsView {
 
     pub fn show(&mut self, page: Page, cx: &mut Context<Self>) {
         self.page = page;
+        if page == Page::Spending {
+            // A run may have gone on since.
+            self.load_spending(cx);
+        }
         cx.notify();
     }
 
@@ -263,6 +296,7 @@ impl Render for SettingsView {
             Page::Appearance => self.appearance(cx),
             Page::Reading => self.reading(window, cx),
             Page::Ai => self.ai(cx),
+            Page::Spending => self.spending(window, cx),
             Page::Skills => self.skills(cx),
             Page::About => self.about(cx),
         };
@@ -276,11 +310,13 @@ impl Render for SettingsView {
                 div()
                     .id(("settings-page", self.page as usize))
                     .flex_1()
+                    .min_w_0()
                     .h_full()
                     .overflow_y_scroll()
                     .child(
                         v_flex()
                             .w_full()
+                            .mx_auto()
                             .max_w(px(760.0))
                             .px_8()
                             .pt_4()

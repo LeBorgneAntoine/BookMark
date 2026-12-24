@@ -41,14 +41,15 @@ pub fn describe_code(code: &str) -> SharedString {
 pub fn dollars(amount: f64) -> String {
     match amount {
         a if a <= 0.0 => "$0".into(),
+        a if a < 0.000_05 => "< $0.0001".into(),
         a if a < 0.01 => format!("${a:.4}"),
         a => format!("${a:.2}"),
     }
 }
 
 /// A whole number with thin spaces between thousands, which both languages accept.
-pub fn number(value: u32) -> String {
-    let digits = value.to_string();
+pub fn number(value: impl Into<u64>) -> String {
+    let digits = value.into().to_string();
     let mut text = String::new();
     for (index, digit) in digits.chars().enumerate() {
         if index > 0 && (digits.len() - index).is_multiple_of(3) {
@@ -153,9 +154,10 @@ mod tests {
 
     #[test]
     fn numbers_are_grouped() {
-        assert_eq!(number(12), "12");
-        assert_eq!(number(1234567), "1\u{202f}234\u{202f}567");
+        assert_eq!(number(12u32), "12");
+        assert_eq!(number(1234567u32), "1\u{202f}234\u{202f}567");
         assert_eq!(dollars(0.0031), "$0.0031");
+        assert_eq!(dollars(0.00001), "< $0.0001");
         assert_eq!(dollars(1.5), "$1.50");
     }
 }

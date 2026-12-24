@@ -87,6 +87,9 @@ contents:
 context:
   title: Story memory
   add: Add to memory
+  spoilers: May contain spoilers
+  spoilers_hint: "Secrets, relationships and what is still to come may be written here."
+  reveal: Show anyway
   empty: Nothing to remember yet
   empty_hint: "Characters, places, relationships: what you add here is known to the AI whenever it writes. It adds to it as well."
   name: Name
@@ -125,6 +128,9 @@ context:
 book:
   menu: Book and cover
   begin: Let the AI begin this book
+  edit: Edit the text
+  edit_hint: Click a paragraph to change it, or select a passage
+  edit_done: Done
   manuscript: Edit the whole chapter
   edit_paragraph: Edit the paragraph
   write_here: Write here, or let the AI do it from the prompt below.
@@ -144,6 +150,18 @@ page:
   letter: "Letter %{number}"
   contents: Contents
   invitation: "This book has no words yet.\n\nTell the AI below what story you have in mind, or add your first chapter."
+  the_end: The End
+closing:
+  title: What happens next?
+  note: The story stops here for now.
+  continue: Continue the story
+  continue_hint: The AI writes what comes next
+  end: End it here
+  end_hint: The AI writes the ending
+  finish: This is already the end
+  reopen: Reopen the story
+  writing: What comes next is being written…
+  writing_end: The ending is being written…
 prompt:
   label: Tell the AI what to write
   placeholder: Tell the story you want… the AI writes it
@@ -160,6 +178,8 @@ prompt:
   illustrate: Illustrate this passage.
   begin: "Begin this book: a title, the characters, the first pages and a cover."
   cover: Create a cover for this book.
+  continue: "Continue the story: write the next chapter, the one already planned if it has no text yet. Decide yourself what happens."
+  end: "Write the ending of this story, in the next chapter: the one already planned if it has no text yet. Answer the question the book asked at its beginning, and decide yourself how. The book prints “The End” by itself."
 talk:
   title: Conversation
   empty: "Nothing yet. Try “Plan a story in ten chapters” or “Write the first chapter”."
@@ -179,6 +199,7 @@ settings:
   appearance: Appearance
   reading: Book and reading
   ai: Artificial intelligence
+  spending: Spending
   skills: Skills
   about: Updates and about
 general:
@@ -262,6 +283,14 @@ ai:
   no_models: The list of models could not be loaded.
   unknown_model: This model is not in OpenRouter’s list any more.
   price: "%{input} per million tokens read, %{output} per million written"
+  price_cached: "%{input} per million tokens read (%{cached} when read again), %{output} per million written"
+  price_picture: "%{price} per picture"
+  price_picture_from: "From %{price} per picture. Some sizes and options cost more."
+  price_picture_tokens: "%{price} per million tokens of picture"
+  each_picture: "%{price} / picture"
+  each_million: "%{price} / M tokens"
+  free: Free
+  free_hint: "Free, within a number of requests per day."
   variable_price: The price depends on the request.
   writing: Writing
   creativity: Creativity
@@ -283,6 +312,49 @@ ai:
   instructions_hint: "No clichés. Never kill the dog. Always end a chapter on a question…"
   image_style: Style of the pictures
   image_style_hint: "Ink and watercolour, muted colours, no text in the picture…"
+spending:
+  refresh: Refresh
+  add_credits: Add credits
+  activity: Details on OpenRouter
+  balance: Left on the account
+  today: Today
+  week: This week
+  month: This month
+  key_total: Since the key exists
+  account_hint: "Told by OpenRouter for your key, whatever application uses it. Days, weeks and months follow universal time."
+  limit: Limit of the key
+  limit_left: "%{left} left of %{limit}"
+  reset_daily: Starts again every day.
+  reset_weekly: Starts again every week.
+  reset_monthly: Starts again every month.
+  reset_never: Does not start again.
+  free: Requests to free models
+  free_hint: Allowed by OpenRouter each day.
+  free_used: "%{used} of %{most} today"
+  here: Spent in BookMark
+  here_hint: "Noted on this computer after each answer. What you stop halfway may still be charged: only OpenRouter counts it."
+  nothing: "Nothing yet. What each request costs will be added up here."
+  total: Total
+  requests: Requests
+  average: Average request
+  read: Tokens read
+  written: Tokens written
+  last_days: "%{amount} over the last 30 days"
+  highest: "Highest day: %{amount}"
+  day: "%{day} %{month}"
+  months: "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec"
+  on_day: "%{day}: %{amount}, %{requests}"
+  one_request: 1 request
+  many_requests: "%{count} requests"
+  models: By model
+  books: By book
+  details: "%{requests} · %{input} tokens read · %{output} written · %{average} each"
+  earlier: Before this page existed
+  earlier_hint: "Found in the conversations of your books, without the model or the tokens."
+  deleted: Deleted books
+  prices: Prices of your models
+  context: "Can keep %{tokens} tokens in mind at once."
+  model_page: See the model
 skill_page:
   about: "Skills teach the AI how to do one thing well. It picks the right one for each request, or you choose it next to the prompt."
   built_in: Included

@@ -12,6 +12,7 @@ mod i18n;
 mod instance;
 mod library;
 mod logging;
+mod passage;
 mod paths;
 mod preferences;
 mod press;

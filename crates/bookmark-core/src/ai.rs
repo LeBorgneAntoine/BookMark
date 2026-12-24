@@ -56,12 +56,24 @@ pub enum FinishReason {
     ContentFilter,
 }
 
+/// What one request took, as reported by the provider.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Usage {
+    pub input_tokens: u64,
+    /// The part of the input the provider had kept from an earlier request.
+    pub cached_tokens: u64,
+    pub output_tokens: u64,
+    /// US dollars.
+    pub cost: f64,
+}
+
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Completion {
     pub text: String,
     pub tool_calls: Vec<ToolCall>,
     pub finish: FinishReason,
-    pub cost: f64,
+    pub usage: Usage,
     /// Opaque reasoning blocks that must be sent back unchanged during tool use.
     pub reasoning: Vec<Value>,
 }
@@ -92,12 +104,26 @@ pub struct ImageRequest {
 #[derive(Debug, Clone)]
 pub struct GeneratedImage {
     pub bytes: Vec<u8>,
-    pub cost: f64,
+    pub usage: Usage,
 }
 
 #[async_trait]
 pub trait ImageModel: Send + Sync {
     async fn generate(&self, request: ImageRequest) -> Result<GeneratedImage>;
+}
+
+/// What a model charges, in US dollars.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Price {
+    /// Per million tokens. `cached` is for input the provider still remembers.
+    Tokens { input: f64, output: f64, cached: Option<f64> },
+    /// Per picture. `more` when some sizes or options cost more.
+    Picture { from: f64, more: bool },
+    /// Per million tokens of picture.
+    PictureTokens(f64),
+    /// Depends on the request, or not published.
+    Unknown,
 }
 
 /// A model offered in the pickers.
@@ -108,9 +134,7 @@ pub struct ModelInfo {
     pub name: String,
     pub description: String,
     pub context_length: Option<u32>,
-    /// US dollars per million tokens, when the provider publishes a fixed price.
-    pub input_price: Option<f64>,
-    pub output_price: Option<f64>,
+    pub price: Price,
 }
 
 /// State of the configured API key. Never contains the key itself.
@@ -120,6 +144,29 @@ pub struct ApiKeyInfo {
     pub label: String,
     /// US dollars spent with this key.
     pub usage: f64,
+    /// The same since the day, the week and the month began, in universal time.
+    pub usage_daily: f64,
+    pub usage_weekly: f64,
+    pub usage_monthly: f64,
+    /// The most this key may spend, if it has a limit.
+    pub limit: Option<f64>,
     /// US dollars left, or `None` when the key has no limit.
     pub limit_remaining: Option<f64>,
+    /// How often the limit starts again: `daily`, `weekly` or `monthly`.
+    pub limit_reset: Option<String>,
+    /// Requests to free models today, and how many are allowed.
+    pub free_requests: Option<(u64, u64)>,
+}
+
+/// Money on the account, whichever key spends it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Credits {
+    pub purchased: f64,
+    pub used: f64,
+}
+
+impl Credits {
+    pub fn left(&self) -> f64 {
+        self.purchased - self.used
+    }
 }

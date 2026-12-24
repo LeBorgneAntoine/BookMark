@@ -1,11 +1,18 @@
 //! Every book of the author.
 
+use std::{cell::Cell, collections::HashMap, rc::Rc};
+
 use bookmark_core::{book::BookSummary, id::BookId};
-use bookmark_ui::{ActiveTokens as _, IconName, book::ShelfBook, empty_state, icon_button};
+use bookmark_ui::{
+    ActiveTokens as _, IconName,
+    book::{ShelfBook, ShelfPlace},
+    empty_state, icon_button,
+};
 use gpui::{
     AppContext as _, Context, Entity, FocusHandle, Focusable, FontWeight, InteractiveElement as _,
-    IntoElement, ParentElement as _, Render, SharedString, StatefulInteractiveElement as _,
-    Styled as _, Subscription, Window, div, prelude::FluentBuilder as _, px, rems,
+    IntoElement, ParentElement as _, Render, ScrollHandle, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Subscription, Window, div,
+    prelude::FluentBuilder as _, px, rems,
 };
 use gpui_component::{
     Icon, Sizable as _,
@@ -21,7 +28,7 @@ use crate::{
         beginning::{Created, NewBookForm},
         forms::{BookForm, Saved},
     },
-    covers::{cloth, covers},
+    covers::{Seen, cloth, covers},
     dialogs::{confirm_removal, inform, open_form, report},
     i18n::number,
     preferences::Preferences,
@@ -39,6 +46,11 @@ pub struct LibraryView {
     books: Vec<BookSummary>,
     loaded: bool,
     hovered: Option<BookId>,
+    /// Where each book was last drawn.
+    places: HashMap<BookId, Rc<Cell<Option<ShelfPlace>>>>,
+    /// The book between the shelf and the reader: its place stays empty.
+    away: Option<BookId>,
+    scroll: ScrollHandle,
     search: Entity<InputState>,
     form: Option<Subscription>,
     _subscriptions: Vec<Subscription>,
@@ -66,6 +78,9 @@ impl LibraryView {
             books: Vec::new(),
             loaded: false,
             hovered: None,
+            places: HashMap::new(),
+            away: None,
+            scroll: ScrollHandle::new(),
             search,
             form: None,
             _subscriptions: subscriptions,
@@ -90,6 +105,24 @@ impl LibraryView {
             });
         })
         .detach();
+    }
+
+    pub fn summary(&self, id: &BookId) -> Option<&BookSummary> {
+        self.books.iter().find(|book| book.id == *id)
+    }
+
+    /// Where a book stands, if it has been drawn since [`Self::forget_places`].
+    pub fn place(&self, id: &BookId) -> Option<ShelfPlace> {
+        self.places.get(id)?.get()
+    }
+
+    pub fn forget_places(&mut self) {
+        self.places.clear();
+    }
+
+    pub fn set_away(&mut self, away: Option<BookId>, cx: &mut Context<Self>) {
+        self.away = away;
+        cx.notify();
     }
 
     fn new_book(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -158,7 +191,7 @@ impl LibraryView {
     }
 
     fn book(
-        &self,
+        &mut self,
         index: usize,
         book: &BookSummary,
         window: &Window,
@@ -168,7 +201,14 @@ impl LibraryView {
         let id = book.id.clone();
         let hovered = self.hovered.as_ref() == Some(&id);
         let pixels = (COVER * 1.1 * window.scale_factor()).ceil() as u32;
-        let cover = covers(cx).update(cx, |covers, cx| covers.get(book, pixels, cx));
+        let cover = covers(cx).update(cx, |covers, cx| {
+            if hovered {
+                covers.prepare(book, cx);
+            }
+            covers.get(book, Seen::OnShelf, pixels, cx)
+        });
+        let place = self.places.entry(id.clone()).or_default().clone();
+        let away = self.away.as_ref() == Some(&id);
         let details = match book.chapter_count {
             0 => tr!("library.no_chapter"),
             1 => tr!("library.one_chapter", words = number(book.word_count)),
@@ -224,7 +264,9 @@ impl LibraryView {
                             cloth(book.cover.palette),
                         )
                         .cover(cover)
-                        .lifted(hovered),
+                        .lifted(hovered)
+                        .track(place)
+                        .away(away),
                     ),
             )
             .child(
@@ -327,21 +369,27 @@ impl Render for LibraryView {
                 ),
         )
         .child(
-            div().id("shelves").flex_1().min_h_0().overflow_y_scroll().child(
-                h_flex()
-                    .flex_wrap()
-                    .items_start()
-                    .gap_x(px(34.0))
-                    .gap_y(px(38.0))
-                    .px(px(48.0))
-                    .pt_6()
-                    .pb(px(48.0))
-                    .when(nothing, |this| {
-                        let soft = cx.tokens().soft;
-                        this.child(div().text_color(soft).child(tr!("library.nothing_found")))
-                    })
-                    .children(books),
-            ),
+            div()
+                .id("shelves")
+                .flex_1()
+                .min_h_0()
+                .overflow_y_scroll()
+                .track_scroll(&self.scroll)
+                .child(
+                    h_flex()
+                        .flex_wrap()
+                        .items_start()
+                        .gap_x(px(34.0))
+                        .gap_y(px(38.0))
+                        .px(px(48.0))
+                        .pt_6()
+                        .pb(px(48.0))
+                        .when(nothing, |this| {
+                            let soft = cx.tokens().soft;
+                            this.child(div().text_color(soft).child(tr!("library.nothing_found")))
+                        })
+                        .children(books),
+                ),
         )
     }
 }

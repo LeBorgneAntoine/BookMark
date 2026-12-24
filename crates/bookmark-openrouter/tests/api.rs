@@ -10,7 +10,7 @@ use bookmark_core::{
     Error, Result,
     ai::{
         ChatRequest, Completion, FinishReason, ImageModel, ImageRequest, ImageShape, Message,
-        StreamEvent, TextModel, ToolCall, ToolSpec,
+        Price, StreamEvent, TextModel, ToolCall, ToolSpec, Usage,
     },
     ports::SecretStore,
 };
@@ -105,7 +105,7 @@ async fn streams_text_and_parallel_tool_calls() {
             delta(json!({"tool_calls": [{"index": 0, "function": {"arguments": ":1}"}}]})),
             delta(json!({"tool_calls": [{"index": 1, "id": "c2", "type": "function", "function": {"name": "look", "arguments": "{}"}}]})),
             json!({"choices": [{"index": 0, "delta": {"content": ""}, "finish_reason": "tool_calls"}]}),
-            json!({"choices": [{"index": 0, "delta": {}, "finish_reason": "tool_calls"}], "usage": {"prompt_tokens": 1, "completion_tokens": 2, "cost": 0.5}}),
+            json!({"choices": [{"index": 0, "delta": {}, "finish_reason": "tool_calls"}], "usage": {"prompt_tokens": 9, "prompt_tokens_details": {"cached_tokens": 4}, "completion_tokens": 2, "cost": 0.5}}),
         ]),
     )
     .await;
@@ -113,7 +113,8 @@ async fn streams_text_and_parallel_tool_calls() {
     let completion = result.unwrap();
     assert_eq!(completion.text, "On it.");
     assert_eq!(completion.finish, FinishReason::ToolCalls);
-    assert_eq!(completion.cost, 0.5);
+    let usage = Usage { input_tokens: 9, cached_tokens: 4, output_tokens: 2, cost: 0.5 };
+    assert_eq!(completion.usage, usage);
     let calls: Vec<_> =
         completion.tool_calls.iter().map(|c| (c.id.as_str(), c.arguments.as_str())).collect();
     assert_eq!(calls, [("c1", "{\"a\":1}"), ("c2", "{}")]);
@@ -184,6 +185,17 @@ async fn generates_images_with_supported_parameters_only() {
         .expect(1)
         .mount(&server)
         .await;
+    Mock::given(path("/images/models/x/draw/endpoints"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(
+            json!({"id": "x/draw", "endpoints": [{"pricing": [
+                {"billable": "input_image", "unit": "image", "cost_usd": 0.001},
+                {"billable": "output_image", "unit": "image", "cost_usd": 0.06, "variant": "2k"},
+                {"billable": "output_image", "unit": "image", "cost_usd": 0.03, "variant": "1k"},
+            ]}]}),
+        ))
+        .expect(1)
+        .mount(&server)
+        .await;
     Mock::given(path("/images"))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({
             "created": 1, "data": [{"b64_json": STANDARD.encode("pixels"), "media_type": "image/png"}],
@@ -195,6 +207,9 @@ async fn generates_images_with_supported_parameters_only() {
     let client = client(&server);
     let models = client.image_models().await.unwrap();
     assert_eq!(models.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), ["x/draw"]);
+    assert_eq!(models[0].price, Price::Picture { from: 0.03, more: true });
+    // Prices are asked for once.
+    assert_eq!(client.image_models().await.unwrap(), models);
 
     let image = client
         .generate(ImageRequest {
@@ -204,7 +219,7 @@ async fn generates_images_with_supported_parameters_only() {
         })
         .await
         .unwrap();
-    assert_eq!((image.bytes.as_slice(), image.cost), (b"pixels".as_slice(), 0.04));
+    assert_eq!((image.bytes.as_slice(), image.usage.cost), (b"pixels".as_slice(), 0.04));
     let requests = server.received_requests().await.unwrap();
     let sent: Value = requests.last().unwrap().body_json().unwrap();
     assert_eq!(sent["aspect_ratio"], "3:4");
@@ -217,7 +232,7 @@ async fn lists_text_models_with_prices_per_million() {
     Mock::given(path("/models"))
         .and(query_param("supported_parameters", "tools"))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({"data": [
-            {"id": "a/b", "name": "B", "context_length": 1000, "pricing": {"prompt": "0.000002", "completion": "0.00001"}},
+            {"id": "a/b", "name": "B", "context_length": 1000, "pricing": {"prompt": "0.000002", "completion": "0.00001", "input_cache_read": "0.0000002"}},
             {"id": "a/b:batch", "name": "B batch", "pricing": {}},
             {"id": "a/auto", "name": "Auto", "context_length": null, "pricing": {"prompt": "-1", "completion": "-1"}},
         ]})))
@@ -225,8 +240,12 @@ async fn lists_text_models_with_prices_per_million() {
         .await;
     let models = client(&server).text_models().await.unwrap();
     assert_eq!(models.len(), 2);
-    assert!((models[0].output_price.unwrap() - 10.0).abs() < 1e-9);
-    assert_eq!(models[1].input_price, None);
+    let Price::Tokens { input, output, cached: Some(cached) } = models[0].price else {
+        panic!("{:?}", models[0].price)
+    };
+    let expected = [(input, 2.0), (output, 10.0), (cached, 0.2)];
+    assert!(expected.iter().all(|(price, value)| (price - value).abs() < 1e-9));
+    assert_eq!(models[1].price, Price::Unknown);
 }
 
 #[tokio::test]
@@ -235,7 +254,7 @@ async fn checks_a_key() {
     Mock::given(path("/key"))
         .and(header("authorization", "Bearer good"))
         .respond_with(ResponseTemplate::new(200).set_body_json(
-            json!({"data": {"label": "sk-or-v1-abc...123", "usage": 1.5, "limit_remaining": null}}),
+            json!({"data": {"label": "sk-or-v1-abc...123", "usage": 1.5, "usage_monthly": 0.5, "limit_remaining": null, "limit_reset": null, "free_model_daily_requests": {"used": 3, "limit": 50, "remaining": 47}}}),
         ))
         .mount(&server)
         .await;
@@ -248,8 +267,24 @@ async fn checks_a_key() {
         .mount(&server)
         .await;
     let client = client(&server);
-    assert_eq!(client.check_key(" good ").await.unwrap().usage, 1.5);
+    let info = client.check_key(" good ").await.unwrap();
+    assert_eq!((info.usage, info.usage_monthly, info.usage_daily), (1.5, 0.5, 0.0));
+    assert_eq!(info.free_requests, Some((3, 50)));
     assert!(matches!(client.check_key("bad").await, Err(Error::Unauthorized)));
+}
+
+#[tokio::test]
+async fn reads_what_is_left_on_the_account() {
+    let server = MockServer::start().await;
+    Mock::given(path("/credits"))
+        .and(header("authorization", "Bearer good"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(json!({"data": {"total_credits": 100.5, "total_usage": 25.75}})),
+        )
+        .mount(&server)
+        .await;
+    assert_eq!(client(&server).credits("good").await.unwrap().left(), 74.75);
 }
 
 /// Talks to the real, public catalogues. Run with `cargo test -- --ignored`.
@@ -262,4 +297,6 @@ async fn live_catalogues_match_the_parser() {
     let defaults = bookmark_core::settings::AiSettings::default();
     assert!(text.iter().any(|m| m.id == defaults.text_model), "default text model is gone");
     assert!(images.iter().any(|m| m.id == defaults.image_model), "default image model is gone");
+    let unknown = images.iter().filter(|m| m.price == Price::Unknown).count();
+    assert!(unknown * 4 < images.len(), "{unknown} of {} prices are unknown", images.len());
 }

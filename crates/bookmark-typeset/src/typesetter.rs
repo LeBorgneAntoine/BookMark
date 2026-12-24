@@ -85,6 +85,17 @@ impl PageStyle {
     }
 }
 
+/// What is printed on the page after the last one.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Closing<'a> {
+    pub heading: &'a str,
+    pub note: &'a str,
+    /// Label and explanation of each framed choice.
+    pub choices: &'a [(&'a str, &'a str)],
+    /// A last, discreet choice.
+    pub aside: &'a str,
+}
+
 /// Gives access to a book's pictures.
 pub trait Images {
     fn get(&self, id: &str) -> Option<Arc<RgbaImage>>;
@@ -617,6 +628,77 @@ impl Typesetter {
         single_page(lines, area)
     }
 
+    /// The page after the last one. Its choices, then its aside, are entries of the page.
+    pub fn closing_page(&mut self, style: &PageStyle, closing: &Closing<'_>) -> Page {
+        let area = style.text_area(Side::Left);
+        let family = style.font.family;
+        // Everything has to fit on one page, whatever the text of the book looks like.
+        let size = style.font_size.min(18.0);
+        let leading = (size * 1.6).round();
+        let font = Font { family, size, bold: false, italic: false, tracking: 0.0 };
+        let italic = Font { italic: true, ..font };
+        let small = Font { size: size * 0.86, ..italic };
+        // Centred text may be as wide as the page: rounding must not break a line.
+        let width = area.width * 0.999;
+
+        let above = if closing.choices.is_empty() { 0.34 } else { 0.2 };
+        let mut lines = vec![space(area.height * above)];
+        lines.extend(self.centered(closing.heading, Font { size: 26.0, ..font }, width, 36.0));
+        let rule = Rect { x: area.width / 2.0 - 20.0, y: 16.0, width: 40.0, height: 0.8 };
+        lines.push(Line { content: Content::Rule { rect: rule }, ..space(34.0) });
+        if !closing.note.is_empty() {
+            lines.extend(self.centered(closing.note, italic, width, leading));
+            lines.push(space(leading));
+        }
+        let mut lines = placed(lines);
+
+        let frame = Rect { x: area.width * 0.08, width: area.width * 0.84, ..Rect::default() };
+        for (index, (label, hint)) in closing.choices.iter().enumerate() {
+            let padding = (leading * 0.5).round();
+            let mut inside = vec![space(padding)];
+            inside.extend(self.centered(label, Font { size: size * 1.12, ..font }, width, leading));
+            inside.extend(self.centered(hint, small, width, (leading * 0.9).round()));
+            inside.push(space(padding));
+            let height: f32 = inside.iter().map(|line| line.height).sum();
+            let thin = 0.8;
+            let sides = [
+                Rect { height: thin, ..frame },
+                Rect { y: height - thin, height: thin, ..frame },
+                Rect { y: thin, width: thin, height: height - thin * 2.0, ..frame },
+                Rect {
+                    x: frame.x + frame.width - thin,
+                    y: thin,
+                    width: thin,
+                    height: height - thin * 2.0,
+                },
+            ];
+            let sides = sides.map(|rect| Line { content: Content::Rule { rect }, ..space(0.0) });
+            lines.extend(sides.into_iter().chain(inside).map(|line| entry(line, index)));
+            lines.extend(placed(vec![space((leading * 0.6).round())]));
+        }
+        if !closing.aside.is_empty() {
+            lines.extend(placed(vec![space((leading * 0.6).round())]));
+            let index = closing.choices.len();
+            for line in self.centered(closing.aside, small, width, leading) {
+                let underline = match &line.content {
+                    Content::Text { glyphs, .. } => glyphs.first().zip(glyphs.last()),
+                    _ => None,
+                }
+                .map(|(first, last)| Rect {
+                    x: first.shape.x,
+                    y: -leading * 0.12,
+                    width: last.shape.x + last.shape.w - first.shape.x,
+                    height: 0.6,
+                });
+                lines.push(entry(line, index));
+                lines.extend(underline.map(|rect| {
+                    entry(Line { content: Content::Rule { rect }, ..space(0.0) }, index)
+                }));
+            }
+        }
+        stacked(lines, area)
+    }
+
     /// Glyphs of a text on a single line, or one line per line break.
     pub(crate) fn shape(&mut self, text: &Text, font: Font) -> Vec<LayoutGlyph> {
         if text.plain.is_empty() {
@@ -794,9 +876,17 @@ fn placed(lines: Vec<Line>) -> Vec<Placed> {
         .collect()
 }
 
+fn entry(line: Line, index: usize) -> Placed {
+    Placed { line: Arc::new(line), y: 0.0, block: None, origin: 0, entry: Some(index) }
+}
+
 fn single_page(lines: Vec<Line>, area: Rect) -> Page {
+    stacked(placed(lines), area)
+}
+
+/// Puts lines below each other on one page.
+fn stacked(mut lines: Vec<Placed>, area: Rect) -> Page {
     let mut y = 0.0;
-    let mut lines = placed(lines);
     for line in &mut lines {
         line.y = y;
         y += line.line.height;

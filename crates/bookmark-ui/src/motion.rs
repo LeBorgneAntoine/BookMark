@@ -1,6 +1,6 @@
 //! Shared timings, so everything in the application moves the same way.
 
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use gpui::{App, SpringConfig};
 use gpui_base::{ReduceMotionPreference, set_reduce_motion_preference};
@@ -24,54 +24,64 @@ pub fn ease_out(t: f32) -> f32 {
     1.0 - (1.0 - t.clamp(0.0, 1.0)).powi(3)
 }
 
+pub fn mix(a: f32, b: f32, t: f32) -> f32 {
+    a + (b - a) * t
+}
+
+/// Something heavy that goes to its place without ever passing it. It can be sent elsewhere
+/// at any time and keeps its speed.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Glide {
+    pub at: f32,
+    speed: f32,
+    /// How fast it gets there: it is close after 6 / `haste` seconds.
+    haste: f32,
+}
+
+impl Glide {
+    pub const fn new(at: f32, haste: f32) -> Self {
+        Self { at, speed: 0.0, haste }
+    }
+
+    pub fn advance(&mut self, to: f32, seconds: f32) {
+        // A critically damped spring, solved exactly so that any frame rate gives the same.
+        let distance = self.at - to;
+        let pull = self.speed + self.haste * distance;
+        let left = (-self.haste * seconds).exp();
+        self.at = to + (distance + pull * seconds) * left;
+        self.speed = (self.speed - self.haste * pull * seconds) * left;
+    }
+}
+
 pub fn ease_in_out(t: f32) -> f32 {
     let t = t.clamp(0.0, 1.0);
     t * t * (3.0 - 2.0 * t)
 }
 
-/// A value on its way from one number to another.
-#[derive(Debug, Clone, Copy)]
-pub struct Tween {
-    from: f32,
-    to: f32,
-    start: Instant,
-    duration: Duration,
-}
-
-impl Tween {
-    pub fn at(value: f32) -> Self {
-        Self { from: value, to: value, start: Instant::now(), duration: Duration::ZERO }
-    }
-
-    pub fn new(from: f32, to: f32, duration: Duration, cx: &App) -> Self {
-        let duration = if cx.reduce_motion() { Duration::ZERO } else { duration };
-        Self { from, to, start: Instant::now(), duration }
-    }
-
-    pub fn value(&self) -> f32 {
-        self.value_with(ease_out)
-    }
-
-    pub fn value_with(&self, easing: fn(f32) -> f32) -> f32 {
-        if self.is_done() {
-            return self.to;
-        }
-        let t = self.start.elapsed().as_secs_f32() / self.duration.as_secs_f32();
-        self.from + (self.to - self.from) * easing(t)
-    }
-
-    pub fn target(&self) -> f32 {
-        self.to
-    }
-
-    pub fn is_done(&self) -> bool {
-        self.start.elapsed() >= self.duration
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_glide_arrives_without_passing_and_at_any_frame_rate() {
+        let run = |frames: usize| {
+            let mut glide = Glide::new(0.0, 12.0);
+            for _ in 0..frames {
+                let before = glide.at;
+                glide.advance(1.0, 0.3 / frames as f32);
+                assert!(glide.at > before && glide.at < 1.0);
+            }
+            glide.at
+        };
+        assert!((run(10) - run(90)).abs() < 1e-3);
+        let mut glide = Glide::new(0.0, 12.0);
+        (0..60).for_each(|_| glide.advance(1.0, 1.0 / 60.0));
+        assert!(glide.at > 0.999);
+        // Sent back, it does not jump.
+        let before = glide.at;
+        glide.advance(0.0, 1.0 / 60.0);
+        assert!(glide.at < before && glide.at > 0.95);
+    }
 
     #[test]
     fn easings_start_and_end_where_they_should() {
@@ -82,11 +92,5 @@ mod tests {
             assert_eq!(easing(2.0), 1.0);
             assert!((0..100).all(|i| easing(i as f32 / 100.0) <= easing((i + 1) as f32 / 100.0)));
         }
-    }
-
-    #[test]
-    fn a_still_value_is_done() {
-        assert!(Tween::at(0.4).is_done());
-        assert_eq!(Tween::at(0.4).value(), 0.4);
     }
 }

@@ -6,6 +6,7 @@ use bookmark_core::{
     book::Book,
     conversation::{ActionRecord, ConversationEntry},
     id::{BookId, ChapterId},
+    ports::ExpenseStore,
     settings::AiSettings,
 };
 use serde::{Deserialize, Serialize};
@@ -45,6 +46,7 @@ pub struct Agent {
     library: Arc<Library>,
     text: Arc<dyn TextModel>,
     images: Arc<dyn ImageModel>,
+    expenses: Arc<dyn ExpenseStore>,
     tools: Vec<Box<dyn Tool>>,
 }
 
@@ -66,8 +68,9 @@ impl Agent {
         library: Arc<Library>,
         text: Arc<dyn TextModel>,
         images: Arc<dyn ImageModel>,
+        expenses: Arc<dyn ExpenseStore>,
     ) -> Self {
-        Self { library, text, images, tools: tools::all() }
+        Self { library, text, images, expenses, tools: tools::all() }
     }
 
     /// Carries out one request, reporting progress through `emit`. The last event is
@@ -87,6 +90,7 @@ impl Agent {
             settings,
             skills,
             book: &request.book,
+            expenses: self.expenses.as_ref(),
             ledger: Ledger::default(),
         };
         let mut transcript = Transcript::default();
@@ -163,7 +167,7 @@ impl Agent {
                     });
                 }
             };
-            context.ledger.add_cost(completion.cost);
+            context.charge(&context.settings.text_model, completion.usage);
             if completion.finish == FinishReason::ContentFilter {
                 rescue(drafts, context, &book, emit)?;
                 return Ok(End::Failed(Error::Refused("content filter".into())));

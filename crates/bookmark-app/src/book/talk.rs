@@ -56,7 +56,10 @@ impl BookView {
                 h_flex().absolute().bottom_full().left_0().right_0().mb_2().justify_center();
             let line = match &self.run {
                 Some(run) => Some(status(&run.progress, cx).px_4()),
-                None => self.reply_line(cx).or_else(|| self.invitation(cx)),
+                None => self
+                    .reply_line(cx)
+                    .or_else(|| self.invitation(cx))
+                    .or_else(|| self.editing_line(cx)),
             };
             return above
                 .children(line.map(|line| {
@@ -223,6 +226,34 @@ impl BookView {
                     .label(tr!("book.begin"))
                     .on_click(cx.listener(|this, _, window, cx| this.begin("", window, cx))),
             )
+        })
+    }
+
+    /// Says what clicks do in edit mode, and how to leave it.
+    fn editing_line(&self, cx: &mut Context<Self>) -> Option<gpui::Div> {
+        self.is_editing(cx).then(|| {
+            h_flex()
+                .max_w_full()
+                .gap_2()
+                .pl_4()
+                .pr_2()
+                .child(
+                    div()
+                        .min_w_0()
+                        .truncate()
+                        .text_size(rems(0.9))
+                        .text_color(cx.tokens().soft)
+                        .child(tr!("book.edit_hint")),
+                )
+                .child(
+                    Button::new("stop-editing")
+                        .xsmall()
+                        .icon(Icon::new(IconName::Check))
+                        .label(tr!("book.edit_done"))
+                        .on_click(
+                            cx.listener(|this, _, window, cx| this.toggle_editing(window, cx)),
+                        ),
+                )
         })
     }
 

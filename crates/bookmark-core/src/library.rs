@@ -70,6 +70,14 @@ impl Library {
         })
     }
 
+    /// Whether the story ends with its last chapter.
+    pub fn set_finished(&self, id: &BookId, finished: bool) -> Result<()> {
+        self.update(id, |book| {
+            book.finished = finished;
+            Ok(())
+        })
+    }
+
     pub fn trash_book(&self, id: &BookId) -> Result<()> {
         let _guard = self.guard();
         self.store.trash(id)

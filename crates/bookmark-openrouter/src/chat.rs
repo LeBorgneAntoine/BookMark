@@ -13,13 +13,14 @@ use serde_json::{Value, json};
 use crate::{
     client::{ApiError, OpenRouter, api_error, network, send},
     sse::SseDecoder,
+    usage::UsageEntry,
 };
 
 #[derive(Deserialize)]
 struct Chunk {
     #[serde(default)]
     choices: Vec<Choice>,
-    usage: Option<Usage>,
+    usage: Option<UsageEntry>,
     error: Option<ApiError>,
 }
 
@@ -49,11 +50,6 @@ struct ToolCallDelta {
 struct FunctionDelta {
     name: Option<String>,
     arguments: Option<String>,
-}
-
-#[derive(Deserialize)]
-struct Usage {
-    cost: Option<f64>,
 }
 
 #[async_trait]
@@ -150,8 +146,8 @@ impl Accumulator {
             let status = error.code.as_u64().and_then(|c| u16::try_from(c).ok()).unwrap_or(500);
             return Err(api_error(status, error.message));
         }
-        if let Some(cost) = chunk.usage.and_then(|u| u.cost) {
-            self.completion.cost = cost;
+        if let Some(usage) = chunk.usage {
+            self.completion.usage = usage.into();
         }
         for choice in chunk.choices {
             self.apply_delta(choice.delta, sink);

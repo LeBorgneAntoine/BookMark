@@ -27,8 +27,23 @@ struct Printed {
     image: Option<Arc<RenderImage>>,
 }
 
+/// Where a cover is seen. Reducing a large image makes small letters jagged, so each place
+/// has its own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Seen {
+    OnShelf,
+    InReader,
+}
+
+/// Large covers kept in memory.
+const MOST_LARGE: usize = 4;
+
 pub struct Covers {
-    printed: HashMap<BookId, Printed>,
+    printed: HashMap<(BookId, Seen), Printed>,
+    /// Books with a large cover, the latest last.
+    large: Vec<BookId>,
+    /// Width last asked by the reader.
+    reader: u32,
 }
 
 struct Installed(Entity<Covers>);
@@ -36,7 +51,7 @@ struct Installed(Entity<Covers>);
 impl Global for Installed {}
 
 pub fn install(cx: &mut App) {
-    let covers = cx.new(|_| Covers { printed: HashMap::new() });
+    let covers = cx.new(|_| Covers { printed: HashMap::new(), large: Vec::new(), reader: 960 });
     cx.set_global(Installed(covers));
 }
 
@@ -56,10 +71,16 @@ impl Covers {
     pub fn get(
         &mut self,
         book: &BookSummary,
+        seen: Seen,
         width: u32,
         cx: &mut Context<Self>,
     ) -> Option<Arc<RenderImage>> {
-        let before = self.printed.get(&book.id);
+        if seen == Seen::InReader {
+            self.reader = width;
+            self.keep_large(&book.id, cx);
+        }
+        let key = (book.id.clone(), seen);
+        let before = self.printed.get(&key);
         let look = Look {
             title: book.title.clone(),
             author: book.author.clone(),
@@ -70,13 +91,12 @@ impl Covers {
         if before.is_some_and(|printed| printed.look == look) {
             return image;
         }
-        self.printed.insert(book.id.clone(), Printed { look: look.clone(), image: image.clone() });
+        self.printed.insert(key.clone(), Printed { look: look.clone(), image: image.clone() });
         let id = book.id.clone();
         let services = services(cx);
         let worker = services.clone();
         let wanted = look.clone();
         let drawn = services.press.run({
-            let id = id.clone();
             move |typesetter| {
                 let picture = picture(&worker, &id, &look);
                 let cover = Cover {
@@ -92,7 +112,7 @@ impl Covers {
             let Some(image) = drawn.await else { return };
             let _ = this.update(cx, |this, cx| {
                 // Another look may have been asked for in the meantime.
-                let Some(printed) = this.printed.get_mut(&id).filter(|p| p.look == wanted) else {
+                let Some(printed) = this.printed.get_mut(&key).filter(|p| p.look == wanted) else {
                     return;
                 };
                 if let Some(old) = printed.image.replace(image) {
@@ -103,6 +123,31 @@ impl Covers {
         })
         .detach();
         image
+    }
+
+    /// The large cover of a book, if there is one already.
+    pub fn large(&self, book: &BookId) -> Option<Arc<RenderImage>> {
+        self.printed.get(&(book.clone(), Seen::InReader))?.image.clone()
+    }
+
+    /// Draws the large cover of a book that may be opened soon.
+    pub fn prepare(&mut self, book: &BookSummary, cx: &mut Context<Self>) {
+        self.get(book, Seen::InReader, self.reader, cx);
+    }
+
+    fn keep_large(&mut self, book: &BookId, cx: &mut Context<Self>) {
+        if self.large.last() == Some(book) {
+            return;
+        }
+        self.large.retain(|other| other != book);
+        self.large.push(book.clone());
+        while self.large.len() > MOST_LARGE {
+            let oldest = self.large.remove(0);
+            let printed = self.printed.remove(&(oldest, Seen::InReader));
+            if let Some(image) = printed.and_then(|printed| printed.image) {
+                cx.drop_image(image, None);
+            }
+        }
     }
 }
 

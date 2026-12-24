@@ -2,10 +2,12 @@
 //!
 //! - [`theme`]: colours and motion, applied to every component at once.
 //! - [`controls`]: small stateless building blocks.
+//! - [`chart`]: figures and bars.
 //! - [`book`]: books drawn in three dimensions.
 //! - [`icons`]: the only icons bundled with the application.
 
 pub mod book;
+pub mod chart;
 pub mod choice;
 pub mod controls;
 pub mod icons;
@@ -13,6 +15,7 @@ pub mod motion;
 pub mod theme;
 mod window;
 
+pub use chart::{Bar, Bars, figure, meter};
 pub use choice::{Choice, ChoiceEvent, ChoiceState, Dropdown, choose};
 pub use controls::*;
 pub use gpui_kit_assets::IconName;

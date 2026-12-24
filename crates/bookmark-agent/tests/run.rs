@@ -17,15 +17,34 @@ use bookmark_core::{
     Error, Library, Result,
     ai::{
         ChatRequest, Completion, FinishReason, GeneratedImage, ImageModel, ImageRequest, Message,
-        StreamEvent, StreamSink, TextModel, ToolCall,
+        StreamEvent, StreamSink, TextModel, ToolCall, Usage,
     },
     book::{Book, BookDetails, Division},
     context::ContextKind,
+    ports::ExpenseStore,
     settings::AiSettings,
+    spending::Expense,
 };
 use bookmark_storage::FileBookStore;
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
+
+fn paid(cost: f64) -> Usage {
+    Usage { input_tokens: 1000, output_tokens: 100, cost, ..Default::default() }
+}
+
+#[derive(Default)]
+struct Expenses(Mutex<Vec<Expense>>);
+
+impl ExpenseStore for Expenses {
+    fn load(&self) -> Result<Vec<Expense>> {
+        Ok(self.0.lock().unwrap().clone())
+    }
+    fn add(&self, expenses: &[Expense]) -> Result<()> {
+        self.0.lock().unwrap().extend_from_slice(expenses);
+        Ok(())
+    }
+}
 
 enum Turn {
     Say(&'static str),
@@ -48,7 +67,7 @@ impl TextModel for Script {
     async fn complete(&self, request: ChatRequest, sink: StreamSink<'_>) -> Result<Completion> {
         self.requests.lock().unwrap().push(request);
         let turn = self.turns.lock().unwrap().pop_front().expect("unexpected model call");
-        let mut completion = Completion { cost: 0.01, ..Default::default() };
+        let mut completion = Completion { usage: paid(0.01), ..Default::default() };
         match turn {
             Turn::Say(text) => {
                 sink(StreamEvent::Text(text.into()));
@@ -99,7 +118,7 @@ struct Painter(Mutex<Vec<ImageRequest>>);
 impl ImageModel for Painter {
     async fn generate(&self, request: ImageRequest) -> Result<GeneratedImage> {
         self.0.lock().unwrap().push(request);
-        Ok(GeneratedImage { bytes: b"\x89PNG....".to_vec(), cost: 0.04 })
+        Ok(GeneratedImage { bytes: b"\x89PNG....".to_vec(), usage: paid(0.04) })
     }
 }
 
@@ -108,6 +127,7 @@ struct World {
     library: Arc<Library>,
     script: Arc<Script>,
     painter: Arc<Painter>,
+    expenses: Arc<Expenses>,
     book: Book,
     settings: AiSettings,
 }
@@ -124,6 +144,7 @@ impl World {
             library,
             script: Arc::new(script),
             painter: Arc::default(),
+            expenses: Arc::default(),
             book,
             settings: AiSettings::default(),
         }
@@ -160,7 +181,12 @@ impl World {
         request: RunRequest,
         stop: impl Fn(&AgentEvent) -> bool + Send + Sync,
     ) -> Vec<AgentEvent> {
-        let agent = Agent::new(self.library.clone(), self.script.clone(), self.painter.clone());
+        let agent = Agent::new(
+            self.library.clone(),
+            self.script.clone(),
+            self.painter.clone(),
+            self.expenses.clone(),
+        );
         let events = Mutex::new(Vec::new());
         let cancel = CancellationToken::new();
         let emit = |event: AgentEvent| {
@@ -339,6 +365,12 @@ async fn illustrates_and_makes_a_cover() {
     assert!(
         matches!(events.last(), Some(AgentEvent::Finished { cost, .. }) if (cost - 0.10).abs() < 1e-9)
     );
+    // Every request is recorded under the model that did it.
+    let (text, image) = (&world.settings.text_model, &world.settings.image_model);
+    let expenses = world.expenses.load().unwrap();
+    let models: Vec<_> = expenses.iter().filter_map(|expense| expense.model.as_ref()).collect();
+    assert_eq!(models, [text, image, image, text]);
+    assert!(expenses.iter().all(|e| e.book == world.book.id && e.usage.input_tokens == 1000));
 }
 
 #[tokio::test]

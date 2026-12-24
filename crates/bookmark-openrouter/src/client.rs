@@ -1,6 +1,10 @@
-use std::{sync::Arc, time::Duration};
+use std::{collections::HashMap, sync::Arc, time::Duration};
 
-use bookmark_core::{Error, Result, ai::ApiKeyInfo, ports::SecretStore};
+use bookmark_core::{
+    Error, Result,
+    ai::{ApiKeyInfo, Credits, Price},
+    ports::SecretStore,
+};
 use reqwest::{RequestBuilder, Response, StatusCode};
 use serde::Deserialize;
 use tokio::sync::OnceCell;
@@ -24,6 +28,7 @@ pub struct OpenRouter {
     base_url: String,
     secrets: Arc<dyn SecretStore>,
     pub(crate) image_catalog: OnceCell<Vec<ImageModelEntry>>,
+    pub(crate) image_prices: OnceCell<HashMap<String, Price>>,
 }
 
 #[derive(Deserialize)]
@@ -52,6 +57,7 @@ impl OpenRouter {
             base_url: base_url.trim_end_matches('/').to_owned(),
             secrets,
             image_catalog: OnceCell::new(),
+            image_prices: OnceCell::new(),
         })
     }
 
@@ -89,15 +95,51 @@ impl OpenRouter {
             label: String,
             #[serde(default)]
             usage: f64,
+            #[serde(default)]
+            usage_daily: f64,
+            #[serde(default)]
+            usage_weekly: f64,
+            #[serde(default)]
+            usage_monthly: f64,
+            limit: Option<f64>,
             limit_remaining: Option<f64>,
+            limit_reset: Option<String>,
+            free_model_daily_requests: Option<FreeRequests>,
+        }
+        #[derive(Deserialize)]
+        struct FreeRequests {
+            used: u64,
+            limit: u64,
         }
         let request = self.get("/key").bearer_auth(key.trim());
-        let body: Body = json(send(request).await?).await?;
+        let Body { data } = json(send(request).await?).await?;
         Ok(ApiKeyInfo {
-            label: body.data.label,
-            usage: body.data.usage,
-            limit_remaining: body.data.limit_remaining,
+            label: data.label,
+            usage: data.usage,
+            usage_daily: data.usage_daily,
+            usage_weekly: data.usage_weekly,
+            usage_monthly: data.usage_monthly,
+            limit: data.limit,
+            limit_remaining: data.limit_remaining,
+            limit_reset: data.limit_reset,
+            free_requests: data.free_model_daily_requests.map(|free| (free.used, free.limit)),
         })
+    }
+
+    /// Money on the account of a key. Some keys of organisations may not ask.
+    pub async fn credits(&self, key: &str) -> Result<Credits> {
+        #[derive(Deserialize)]
+        struct Body {
+            data: Data,
+        }
+        #[derive(Deserialize)]
+        struct Data {
+            total_credits: f64,
+            total_usage: f64,
+        }
+        let request = self.get("/credits").bearer_auth(key.trim());
+        let Body { data } = json(send(request).await?).await?;
+        Ok(Credits { purchased: data.total_credits, used: data.total_usage })
     }
 }
 

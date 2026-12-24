@@ -1,8 +1,18 @@
-use bookmark_core::{Result, ai::ModelInfo};
+use std::{collections::HashMap, time::Duration};
+
+use bookmark_core::{
+    Result,
+    ai::{ModelInfo, Price},
+};
+use futures_util::{StreamExt as _, stream};
+use reqwest::RequestBuilder;
 use serde::Deserialize;
 use serde_json::Value;
 
 use crate::client::{OpenRouter, json, send};
+
+const PRICE_TIMEOUT: Duration = Duration::from_secs(8);
+const PRICES_AT_ONCE: usize = 8;
 
 #[derive(Deserialize)]
 struct List<T> {
@@ -24,6 +34,59 @@ struct TextModelEntry {
 struct Pricing {
     prompt: Option<String>,
     completion: Option<String>,
+    input_cache_read: Option<String>,
+}
+
+impl Pricing {
+    fn price(&self) -> Price {
+        match (per_million(self.prompt.as_deref()), per_million(self.completion.as_deref())) {
+            (Some(input), Some(output)) => Price::Tokens {
+                input,
+                output,
+                cached: per_million(self.input_cache_read.as_deref()),
+            },
+            _ => Price::Unknown,
+        }
+    }
+}
+
+#[derive(Deserialize)]
+struct ImageEndpoints {
+    endpoints: Vec<ImageEndpoint>,
+}
+
+#[derive(Deserialize)]
+struct ImageEndpoint {
+    #[serde(default)]
+    pricing: Vec<ImagePricing>,
+}
+
+/// One line of the price list of an image model.
+#[derive(Deserialize)]
+struct ImagePricing {
+    billable: String,
+    unit: String,
+    cost_usd: f64,
+    /// A size or an option. The line without one is for ordinary pictures.
+    variant: Option<String>,
+}
+
+/// The price of an ordinary picture, or the lowest when every line is for a special case.
+fn image_price(lines: &[ImagePricing]) -> Price {
+    let drawn = || lines.iter().filter(|line| line.billable == "output_image");
+    let cheapest = |unit: &str| {
+        let plain = drawn().find(|line| line.unit == unit && line.variant.is_none());
+        let lowest = || {
+            let same = drawn().filter(|line| line.unit == unit);
+            same.min_by(|a, b| a.cost_usd.total_cmp(&b.cost_usd))
+        };
+        plain.or_else(lowest).map(|line| line.cost_usd)
+    };
+    // The pictures BookMark asks for have about a million pixels.
+    if let Some(from) = cheapest("image").or_else(|| cheapest("megapixel")) {
+        return Price::Picture { from, more: drawn().any(|line| line.cost_usd > from) };
+    }
+    cheapest("token").map_or(Price::Unknown, |cost| Price::PictureTokens(cost * 1_000_000.0))
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -69,8 +132,7 @@ impl OpenRouter {
             // Batch variants answer hours later.
             .filter(|model| !model.id.ends_with(":batch"))
             .map(|model| ModelInfo {
-                input_price: per_million(model.pricing.prompt.as_deref()),
-                output_price: per_million(model.pricing.completion.as_deref()),
+                price: model.pricing.price(),
                 context_length: model.context_length.map(|length| length as u32),
                 id: model.id,
                 name: model.name,
@@ -80,20 +142,47 @@ impl OpenRouter {
     }
 
     pub async fn image_models(&self) -> Result<Vec<ModelInfo>> {
-        Ok(self
-            .image_entries()
-            .await?
-            .iter()
-            .filter(|model| model.can_illustrate())
+        let entries = self.image_entries().await?;
+        let models: Vec<_> = entries.iter().filter(|model| model.can_illustrate()).collect();
+        let prices = self.image_prices(&models).await;
+        Ok(models
+            .into_iter()
             .map(|model| ModelInfo {
                 id: model.id.clone(),
                 name: model.name.clone(),
                 description: model.description.clone(),
                 context_length: None,
-                input_price: None,
-                output_price: None,
+                price: prices.get(&model.id).copied().unwrap_or(Price::Unknown),
             })
             .collect())
+    }
+
+    /// The catalogue has no prices: each model has to be asked for its own. They are kept
+    /// once all are known. A price that cannot be had never hides its model.
+    async fn image_prices(&self, models: &[&ImageModelEntry]) -> HashMap<String, Price> {
+        if let Some(prices) = self.image_prices.get() {
+            return prices.clone();
+        }
+        let requests: Vec<_> = models
+            .iter()
+            .map(|model| {
+                let request = self.get(&format!("/images/models/{}/endpoints", model.id));
+                read_price(model.id.clone(), request.timeout(PRICE_TIMEOUT))
+            })
+            .collect();
+        let answers: Vec<_> =
+            stream::iter(requests).buffer_unordered(PRICES_AT_ONCE).collect().await;
+        let asked = answers.len();
+        let prices: HashMap<_, _> = answers
+            .into_iter()
+            .filter_map(|answer| {
+                answer.inspect_err(|error| tracing::warn!(%error, "a price could not be read")).ok()
+            })
+            .collect();
+        if prices.len() == asked {
+            let _ = self.image_prices.set(prices.clone());
+        }
+        prices
     }
 
     pub(crate) async fn image_entries(&self) -> Result<&[ImageModelEntry]> {
@@ -107,6 +196,12 @@ impl OpenRouter {
             .await?;
         Ok(entries)
     }
+}
+
+async fn read_price(id: String, request: RequestBuilder) -> Result<(String, Price)> {
+    let list: ImageEndpoints = json(send(request).await?).await?;
+    let price = list.endpoints.first().map(|first| image_price(&first.pricing));
+    Ok((id, price.unwrap_or(Price::Unknown)))
 }
 
 /// Prices are decimal strings per token; negative ones mark dynamically routed models.

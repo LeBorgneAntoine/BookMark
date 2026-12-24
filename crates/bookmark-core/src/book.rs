@@ -26,6 +26,9 @@ pub struct Book {
     pub chapters: Vec<ChapterMeta>,
     #[serde(default)]
     pub images: Vec<ImageMeta>,
+    /// The author decided that the story ends with its last chapter.
+    #[serde(default)]
+    pub finished: bool,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 }
@@ -162,6 +165,7 @@ impl Book {
             cover: Cover { image: None, palette: palette % COVER_PALETTES },
             chapters: Vec::new(),
             images: Vec::new(),
+            finished: false,
             created_at: now,
             updated_at: now,
         })
@@ -183,7 +187,8 @@ impl Book {
         self.images.iter().find(|i| &i.id == id).ok_or(Error::NotFound { what: "image" })
     }
 
-    /// Inserts a chapter at `position` (0-based), or at the end.
+    /// Inserts a chapter at `position` (0-based), or at the end. A story that gets longer
+    /// is not finished any more.
     pub fn insert_chapter(
         &mut self,
         title: &str,
@@ -197,8 +202,19 @@ impl Book {
             word_count: 0,
         };
         let at = position.unwrap_or(self.chapters.len()).min(self.chapters.len());
+        self.finished &= at < self.chapters.len();
         self.chapters.insert(at, chapter.clone());
         Ok(chapter)
+    }
+
+    /// Chapters that belong in the printed book. A finished story ends with its last written
+    /// chapter: those planned after it are kept, in case it goes on.
+    pub fn printed_chapters(&self) -> &[ChapterMeta] {
+        let written = self.chapters.iter().rposition(|chapter| chapter.word_count > 0);
+        match written {
+            Some(last) if self.finished => &self.chapters[..=last],
+            _ => &self.chapters,
+        }
     }
 
     pub fn move_chapter(&mut self, id: &ChapterId, position: usize) -> Result<()> {
@@ -254,6 +270,31 @@ mod tests {
     fn book() -> Book {
         Book::new(BookDetails { title: "  The   Lighthouse ".into(), ..Default::default() }, 9)
             .unwrap()
+    }
+
+    #[test]
+    fn a_finished_story_goes_on_with_a_new_last_chapter_only() {
+        let mut book = book();
+        book.insert_chapter("One", "", None).unwrap();
+        book.finished = true;
+        book.insert_chapter("Before", "", Some(0)).unwrap();
+        assert!(book.finished);
+        book.insert_chapter("After", "", None).unwrap();
+        assert!(!book.finished);
+    }
+
+    #[test]
+    fn a_finished_story_is_printed_without_the_chapters_planned_after_its_end() {
+        let mut book = book();
+        for title in ["One", "Two", "Three"] {
+            book.insert_chapter(title, "", None).unwrap();
+        }
+        book.finished = true;
+        assert_eq!(book.printed_chapters().len(), 3, "nothing is written");
+        book.chapters[1].word_count = 40;
+        assert_eq!(book.printed_chapters().len(), 2);
+        book.finished = false;
+        assert_eq!(book.printed_chapters().len(), 3);
     }
 
     #[test]

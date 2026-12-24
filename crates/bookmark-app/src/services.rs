@@ -10,10 +10,11 @@ use bookmark_agent::{Agent, SkillRegistry};
 use bookmark_core::{
     Error, Library, Result,
     id::BookId,
-    ports::{SecretStore, SettingsStore},
+    ports::{ExpenseStore, SecretStore, SettingsStore},
+    spending::from_conversations,
 };
 use bookmark_openrouter::OpenRouter;
-use bookmark_storage::{FileBookStore, FileSettingsStore, KeyringSecretStore};
+use bookmark_storage::{FileBookStore, FileExpenseStore, FileSettingsStore, KeyringSecretStore};
 use bookmark_update::Updater;
 use gpui::{App, Global};
 use tokio::{runtime::Runtime, task::JoinHandle};
@@ -25,6 +26,7 @@ pub struct Services {
     pub library: Arc<Library>,
     pub settings: Arc<dyn SettingsStore>,
     pub secrets: Arc<dyn SecretStore>,
+    pub expenses: Arc<dyn ExpenseStore>,
     pub openrouter: Arc<OpenRouter>,
     pub agent: Agent,
     pub updater: Option<Updater>,
@@ -57,8 +59,15 @@ impl Services {
         let library = Arc::new(Library::new(Arc::new(FileBookStore::new(&paths.library)?)));
         let secrets: Arc<dyn SecretStore> = Arc::new(KeyringSecretStore::new(paths.secrets));
         let openrouter = Arc::new(openrouter(secrets.clone())?);
+        let expenses = Arc::new(expenses(&paths, &library));
         Ok(Self {
-            agent: Agent::new(library.clone(), openrouter.clone(), openrouter.clone()),
+            agent: Agent::new(
+                library.clone(),
+                openrouter.clone(),
+                openrouter.clone(),
+                expenses.clone(),
+            ),
+            expenses,
             settings: Arc::new(FileSettingsStore::new(paths.config.join("settings.json"))),
             updater: crate::updates::updater(),
             press: Press::start(),
@@ -120,6 +129,17 @@ impl Drop for RunGuard {
     fn drop(&mut self) {
         self.services.runs().remove(&self.book);
     }
+}
+
+/// The record of expenses. The first time, it begins with what the conversations remember.
+fn expenses(paths: &Paths, library: &Library) -> FileExpenseStore {
+    let store = FileExpenseStore::new(paths.config.join("expenses.jsonl"));
+    if store.is_new()
+        && let Err(error) = from_conversations(library).and_then(|past| store.add(&past))
+    {
+        tracing::warn!(%error, "earlier expenses could not be gathered");
+    }
+    store
 }
 
 fn openrouter(secrets: Arc<dyn SecretStore>) -> Result<OpenRouter> {

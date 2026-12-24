@@ -12,10 +12,12 @@ use std::sync::{Mutex, PoisonError};
 use async_trait::async_trait;
 use bookmark_core::{
     Error, Library, Result,
-    ai::{ImageModel, ToolSpec},
+    ai::{ImageModel, ToolSpec, Usage},
     book::{Book, ChapterMeta},
     id::{BookId, CheckpointId},
+    ports::ExpenseStore,
     settings::AiSettings,
+    spending::Expense,
 };
 use serde::de::DeserializeOwned;
 use serde_json::Value;
@@ -38,6 +40,7 @@ pub struct ToolContext<'a> {
     pub settings: &'a AiSettings,
     pub skills: &'a SkillRegistry,
     pub book: &'a BookId,
+    pub expenses: &'a dyn ExpenseStore,
     pub ledger: Ledger,
 }
 
@@ -49,7 +52,7 @@ pub struct Ledger {
 }
 
 impl Ledger {
-    pub fn add_cost(&self, cost: f64) {
+    fn add_cost(&self, cost: f64) {
         *self.cost.lock().unwrap_or_else(PoisonError::into_inner) += cost;
     }
 
@@ -65,6 +68,21 @@ impl Ledger {
 impl ToolContext<'_> {
     pub fn load_book(&self) -> Result<Book> {
         self.library.book(self.book)
+    }
+
+    /// Counts a request that has just been paid. Noted at once, so it is not lost if the run
+    /// never ends.
+    pub fn charge(&self, model: &str, usage: Usage) {
+        self.ledger.add_cost(usage.cost);
+        let expense = Expense {
+            at: jiff::Timestamp::now(),
+            book: self.book.clone(),
+            model: Some(model.to_owned()),
+            usage,
+        };
+        if let Err(error) = self.expenses.add(&[expense]) {
+            tracing::error!(%error, "an expense could not be recorded");
+        }
     }
 
     /// Must be called before the first change, so the whole run can be undone.

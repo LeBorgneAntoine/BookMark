@@ -10,6 +10,9 @@ use bookmark_core::{
     id::{BookId, ChapterId, ImageId},
 };
 use bookmark_typeset::{Block, Entry, Images, Opening, Page, PageStyle, RgbaImage, Typesetter};
+use gpui::SharedString;
+
+use super::closing::{Choice, Closing};
 
 /// The spread of a closed book.
 pub const CLOSED: i32 = -1;
@@ -24,6 +27,8 @@ pub enum Kind {
     Contents,
     Message,
     Chapter(usize),
+    /// After the last chapter: what to do next.
+    Closing,
     Blank,
 }
 
@@ -72,6 +77,8 @@ pub struct Manuscript {
     /// Shown in place of chapters while there are none.
     pub invitation: String,
     pub contents_heading: String,
+    /// The page after the last one.
+    pub closing: Option<Closing>,
 }
 
 pub struct ManuscriptChapter {
@@ -88,6 +95,8 @@ pub struct BookLayout {
     pub chapters: Vec<Arc<ChapterLayout>>,
     /// Page on which each chapter starts.
     starts: Vec<usize>,
+    /// What the closing page offers, in the order of its entries.
+    pub choices: Vec<(Choice, SharedString)>,
     pub style: PageStyle,
 }
 
@@ -214,10 +223,15 @@ impl Composer {
                 folio += 1;
             }
         }
+        let closing = book.closing.as_ref().filter(|_| !chapters.is_empty());
+        if let Some(closing) = closing {
+            faces.push(Face::new(Kind::Closing, closing.page(typesetter, style)));
+        }
         if !faces.len().is_multiple_of(2) {
             faces.push(Face::empty(Kind::Blank));
         }
-        BookLayout { faces, chapters, starts, style: style.clone() }
+        let choices = closing.map(Closing::choices).unwrap_or_default();
+        BookLayout { faces, chapters, starts, choices, style: style.clone() }
     }
 }
 
@@ -295,6 +309,7 @@ mod tests {
                 .collect(),
             invitation: "It starts here.".into(),
             contents_heading: "Contents".into(),
+            closing: None,
         }
     }
 
@@ -324,6 +339,29 @@ mod tests {
         assert_eq!(layout.chapter_at(spread_of(3)), Some(0));
         assert_eq!(layout.chapter_at(layout.last_spread()), Some(1));
         assert_eq!(layout.index_of(&book.chapters[1].id), Some(1));
+    }
+
+    #[test]
+    fn the_closing_page_follows_the_last_chapter() {
+        let (_folder, mut composer) = composer();
+        let mut book = manuscript(&["One.", "Two."]);
+        book.closing = Some(Closing::Choices {
+            heading: "What next?".into(),
+            note: "".into(),
+            framed: vec![(Choice::Continue, "Go on".into(), "More".into())],
+            aside: (Choice::Finish, "Done".into()),
+        });
+        let layout = composer.compose(&mut Typesetter::new(), &book, &PageStyle::default());
+        let closing = layout.last_page(1).unwrap() + 1;
+        assert_eq!(
+            (layout.faces[closing].kind, &layout.faces[closing].folio),
+            (Kind::Closing, &None)
+        );
+        assert_eq!(spread_of(closing), layout.last_spread());
+        assert!(layout.faces.len().is_multiple_of(2));
+        // Every choice can be found on the page.
+        let page = layout.faces[closing].page.as_ref().unwrap();
+        assert!((0..layout.choices.len()).all(|entry| page.entry_area(entry).is_some()));
     }
 
     #[test]

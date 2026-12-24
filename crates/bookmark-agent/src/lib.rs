@@ -21,3 +21,4 @@ pub use beginning::START_BOOK;
 pub use events::{AgentEvent, Change, ProseMode};
 pub use run::{Agent, RunRequest};
 pub use skills::{Skill, SkillInfo, SkillRegistry};
+pub use tools::{APPEND_TO_CHAPTER, WRITE_CHAPTER};

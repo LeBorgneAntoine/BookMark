@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.2.1
+
+- The lists of models show what each one costs: per million tokens read and written, per picture, or free
+- Settings › Spending: what is left on your OpenRouter account, what your key spent today, this week and this month, its limit, and what BookMark spent by day, by model and by book, with the tokens. Costs found in your conversations are included
+- A light line under the title bar, and settings in the middle of the window
+- Pages turn wherever you hold them, over the text too. To change the text, turn on edit mode at the top of the window: click a paragraph to write in it, or select a passage for the AI. Escape leaves it
+- Leaving a paragraph by clicking another one opens the other at once, with the cursor where you clicked
+- The story memory is closed when you open a book, and warns that it may contain spoilers before it shows anything
+- A book you open leaves its place on the shelf, grows and opens, without ever disappearing. It closes and goes back there when you return to your library
+- Titles stay sharp on the shelf after a book has been opened
+- After the last page, the book asks what happens next: continue the story, or end it here. The AI writes the next chapter, or the ending, and a finished book closes on “The End”. You can reopen it whenever you like
+- Pages turn like real paper: they lift by the corner you hold, bend, twist, catch the light and settle on a cushion of air
+- A page keeps the speed of your hand when you let go, and you can catch it while it falls
+- The cover is a real board: thick, with cloth around its endpaper and the same round corners inside and outside, on the shelf too. A closed book shows its pages between its boards
+- Nothing pops in any more when the cover finishes opening
+- Turn pages quickly and several fly at once, instead of waiting for each other
+
 ## 0.2.0
 
 - A new book starts from one box: your idea, and characters if you want some. The AI invents what you leave empty, then writes the first chapter, or the first poem, tale, scene or letter, and draws the cover
