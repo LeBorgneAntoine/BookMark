@@ -181,6 +181,7 @@ prompt:
   continue: "Continue l’histoire : écris le chapitre suivant, celui déjà prévu s’il n’a pas encore de texte. Décide toi-même de ce qui arrive."
   end: "Écris la fin de cette histoire, dans le chapitre suivant : celui déjà prévu s’il n’a pas encore de texte. Réponds à la question que le livre posait au début, et décide toi-même comment. Le livre imprime « Fin » tout seul."
 talk:
+  sources: Sources
   title: Conversation
   empty: "Rien pour l’instant. Essayez « Planifie une histoire en dix chapitres » ou « Écris le premier chapitre »."
   thinking: Réflexion…
@@ -305,6 +306,8 @@ ai:
   very_long: Très longue
   steps: Étapes par demande
   steps_hint: "Lire, écrire et dessiner prennent chacun une étape."
+  web: Chercher sur le web
+  web_hint: "L’IA cherche quand l’histoire a besoin d’un fait réel, et montre ses sources. Une recherche coûte un ou deux centimes avec la plupart des modèles."
   memory: Messages retenus
   memory_hint: La part de la conversation que l’IA revoit.
   guidance: Consignes pour tous les livres
@@ -397,6 +400,7 @@ tools:
   illustrate_chapter: Dessin d’une illustration
   create_cover: Dessin de la couverture
   load_skill: Apprentissage d’une compétence
+  search_web: Recherche sur le web
 skills:
   start-book: Commencer un livre
   create-character: Créer un personnage

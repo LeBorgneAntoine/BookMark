@@ -1,7 +1,7 @@
 use bookmark_core::{Error, ai::ModelInfo};
 use bookmark_ui::{
     ActiveTokens as _, Choice, ChoiceEvent, ChoiceState, Dropdown, IconName, Row, Section,
-    Segmented, choose,
+    Segmented, Toggle, choose,
 };
 use gpui::{
     AnyElement, Context, Entity, IntoElement, ParentElement as _, SharedString, Styled as _,
@@ -342,6 +342,12 @@ impl SettingsView {
                 steps,
                 current.max_steps,
                 |value, cx| change(cx, |settings| settings.ai.max_steps = value),
+            )))
+            .child(Row::new(tr!("ai.web")).hint(tr!("ai.web_hint")).child(Toggle::new(
+                "web-search",
+                tr!("ai.web"),
+                current.web_search,
+                |value, _, cx| change(cx, |settings| settings.ai.web_search = value),
             )))
             .child(Row::new(tr!("ai.memory")).hint(tr!("ai.memory_hint")).child(pick(
                 "memory",

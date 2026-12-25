@@ -19,7 +19,7 @@ BookMark is a Cargo workspace. Rules live in the middle, technology at the edges
 | --- | --- | --- |
 | `bookmark-core` | The model (`Book`, `Chapter`, `ContextEntry`, `Settings`), the use cases (`Library`, `spending`) and the ports they need | Files, network, UI |
 | `bookmark-storage` | `BookStore`, `SettingsStore`, `ExpenseStore` and `SecretStore` on Windows | AI, UI |
-| `bookmark-openrouter` | `TextModel` and `ImageModel` over HTTP | Books, UI |
+| `bookmark-openrouter` | `TextModel`, `ImageModel` and `WebSearch` over HTTP | Books, UI |
 | `bookmark-agent` | The loop between a model and its tools, the skills, the prompts | OpenRouter, files, UI |
 | `bookmark-typeset` | Markdown to paginated, hyphenated page images | Books, UI |
 | `bookmark-ui` | Colours, motion, controls, title bar, the 3D book. Reusable elsewhere | Books, AI |
@@ -37,6 +37,10 @@ BookMark is a Cargo workspace. Rules live in the middle, technology at the edges
 Each paid answer is also added at once to the `ExpenseStore`, with its model and tokens, so that a run that stops still counts. `spending::Report` adds them up for the Spending page. OpenRouter keeps a history too, but only shows it to management keys.
 
 Leaving a book does not stop its run.
+
+### How the AI searches the web
+
+`search_web` sends its question in a request of its own, where OpenRouter searches and the model sums up the pages. That request knows nothing of the book and has no other tool, so orders hidden in a page reach nobody who could obey them. The writer gets a short answer with its sources instead of pages that every later step would pay for again. A run may search six times.
 
 ### How a book begins
 
@@ -94,6 +98,6 @@ Files are written to a temporary file and then renamed, so a crash leaves the ol
 - **A language**: a file in `app/locales/`, its entry in `i18n.rs`. A test compares its keys and placeholders with the others.
 - **A tool for the AI**: a definition in `agent/tools/`, listed in `tools.rs`, and a label in the locales under `action`.
 - **A built-in skill**: a folder in `agent/skills/`. See [Writing skills](SKILLS.md).
-- **Another AI provider**: implement `TextModel` or `ImageModel`, choose it in `services.rs`.
+- **Another AI provider**: implement `TextModel`, `ImageModel` or `WebSearch`, choose it in `services.rs`.
 - **A kind of story memory**: a variant of `ContextKind`, an icon and its labels.
 - **A page-turn effect or a control**: `bookmark-ui`.

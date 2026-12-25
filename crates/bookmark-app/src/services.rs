@@ -65,6 +65,7 @@ impl Services {
                 library.clone(),
                 openrouter.clone(),
                 openrouter.clone(),
+                openrouter.clone(),
                 expenses.clone(),
             ),
             expenses,

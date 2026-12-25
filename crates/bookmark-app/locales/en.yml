@@ -181,6 +181,7 @@ prompt:
   continue: "Continue the story: write the next chapter, the one already planned if it has no text yet. Decide yourself what happens."
   end: "Write the ending of this story, in the next chapter: the one already planned if it has no text yet. Answer the question the book asked at its beginning, and decide yourself how. The book prints “The End” by itself."
 talk:
+  sources: Sources
   title: Conversation
   empty: "Nothing yet. Try “Plan a story in ten chapters” or “Write the first chapter”."
   thinking: Thinking…
@@ -305,6 +306,8 @@ ai:
   very_long: Very long
   steps: Steps per request
   steps_hint: "Reading, writing and drawing each take one step."
+  web: Look things up on the web
+  web_hint: "The AI searches when the story needs a real fact, and shows its sources. A search costs one or two cents with most models."
   memory: Remembered messages
   memory_hint: How much of the conversation the AI sees again.
   guidance: Guidance for every book
@@ -397,6 +400,7 @@ tools:
   illustrate_chapter: Drawing an illustration
   create_cover: Drawing the cover
   load_skill: Learning a skill
+  search_web: Searching the web
 skills:
   start-book: Begin a book
   create-character: Create a character

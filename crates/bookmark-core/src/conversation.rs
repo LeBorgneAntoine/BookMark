@@ -3,7 +3,7 @@
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
-use crate::id::CheckpointId;
+use crate::{ai::Source, id::CheckpointId};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -19,6 +19,9 @@ pub struct ConversationEntry {
     pub text: String,
     #[serde(default)]
     pub actions: Vec<ActionRecord>,
+    /// Pages found on the web during the turn.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sources: Vec<Source>,
     /// State of the book before this turn, when the turn changed something.
     #[serde(default)]
     pub checkpoint: Option<CheckpointId>,
@@ -52,6 +55,7 @@ impl ConversationEntry {
             role,
             text: text.into(),
             actions: Vec::new(),
+            sources: Vec::new(),
             checkpoint: None,
             cost: 0.0,
             at: Timestamp::now(),

@@ -6,6 +6,7 @@ mod catalog;
 mod chat;
 mod client;
 mod images;
+mod search;
 mod sse;
 mod usage;
 

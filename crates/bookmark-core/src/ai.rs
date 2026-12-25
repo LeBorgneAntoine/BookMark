@@ -112,6 +112,36 @@ pub trait ImageModel: Send + Sync {
     async fn generate(&self, request: ImageRequest) -> Result<GeneratedImage>;
 }
 
+/// A page of the web.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Source {
+    pub title: String,
+    /// Always `http` or `https`.
+    pub url: String,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct SearchRequest {
+    /// The model that reads the pages and answers.
+    pub model: String,
+    pub instructions: String,
+    pub question: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct SearchAnswer {
+    pub text: String,
+    pub sources: Vec<Source>,
+    /// Models may answer without searching.
+    pub searched: bool,
+    pub usage: Usage,
+}
+
+#[async_trait]
+pub trait WebSearch: Send + Sync {
+    async fn search(&self, request: SearchRequest) -> Result<SearchAnswer>;
+}
+
 /// What a model charges, in US dollars.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

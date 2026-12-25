@@ -1,6 +1,7 @@
 //! The conversation with the agents, above the prompt.
 
 use bookmark_core::{
+    ai::Source,
     conversation::{ActionRecord, ConversationEntry, Role},
     id::CheckpointId,
 };
@@ -286,6 +287,7 @@ impl BookView {
                 this.child(TextView::markdown(("message", index), entry.text.clone()))
             })
             .children(actions(&entry.actions, cx))
+            .children(sources(index, &entry.sources, cx))
             .child(
                 h_flex()
                     .gap_2()
@@ -357,7 +359,8 @@ impl BookView {
 
 /// Whether an agent changed anything in the book.
 fn changed(actions: &[ActionRecord]) -> bool {
-    let reads = |tool: &str| tool.starts_with("read_") || tool == "load_skill";
+    let reads =
+        |tool: &str| tool.starts_with("read_") || matches!(tool, "load_skill" | "search_web");
     actions.iter().any(|action| action.ok && !reads(&action.tool))
 }
 
@@ -398,6 +401,39 @@ fn bubble(text: String, cx: &gpui::App) -> AnyElement {
                 .child(text),
         )
         .into_any_element()
+}
+
+/// The pages an agent found on the web. They open in the browser.
+fn sources(message: usize, sources: &[Source], cx: &gpui::App) -> Option<AnyElement> {
+    let t = cx.tokens();
+    if sources.is_empty() {
+        return None;
+    }
+    let links = sources.iter().enumerate().map(|(index, source)| {
+        let url = source.url.clone();
+        // The site says more about trust than the title a page gives itself.
+        let site = url.split('/').nth(2).unwrap_or_default().trim_start_matches("www.");
+        let label = format!("{site} · {}", source.title);
+        h_flex()
+            .id(("source", message * 1000 + index))
+            .role(gpui::Role::Link)
+            .aria_label(label.clone())
+            .gap_1()
+            .px_2()
+            .py(px(2.0))
+            .rounded_full()
+            .border_1()
+            .border_color(t.line_strong)
+            .cursor_pointer()
+            .text_size(rems(0.8))
+            .text_color(t.soft)
+            .hover(|this| this.bg(t.hover).text_color(t.text))
+            .on_click(move |_, _, cx| cx.open_url(&url))
+            .child(Icon::new(IconName::ExternalLink).xsmall())
+            .child(div().max_w(px(320.0)).truncate().child(label))
+    });
+    let title = div().text_size(rems(0.8)).text_color(t.faint).child(tr!("talk.sources"));
+    Some(h_flex().flex_wrap().gap_1().child(title).children(links).into_any_element())
 }
 
 /// What an agent did, as a row of labels.

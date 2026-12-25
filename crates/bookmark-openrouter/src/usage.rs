@@ -9,6 +9,23 @@ pub(crate) struct UsageEntry {
     completion_tokens: Option<u64>,
     prompt_tokens_details: Option<InputDetails>,
     cost: Option<f64>,
+    server_tool_use_details: Option<ServerTools>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct ServerTools {
+    web_search_requests: Option<u64>,
+}
+
+impl UsageEntry {
+    /// Searches made at OpenRouter during the request.
+    pub(crate) fn searches(&self) -> u64 {
+        self.server_tool_use_details
+            .as_ref()
+            .and_then(|tools| tools.web_search_requests)
+            .unwrap_or(0)
+    }
 }
 
 #[derive(Default, Deserialize)]

@@ -2,7 +2,10 @@ use std::{sync::Arc, time::Duration};
 
 use bookmark_core::{
     Error, Library, Result,
-    ai::{ChatRequest, Completion, FinishReason, ImageModel, Message, StreamEvent, TextModel},
+    ai::{
+        ChatRequest, Completion, FinishReason, ImageModel, Message, StreamEvent, TextModel,
+        WebSearch,
+    },
     book::Book,
     conversation::{ActionRecord, ConversationEntry},
     id::{BookId, ChapterId},
@@ -46,6 +49,7 @@ pub struct Agent {
     library: Arc<Library>,
     text: Arc<dyn TextModel>,
     images: Arc<dyn ImageModel>,
+    web: Arc<dyn WebSearch>,
     expenses: Arc<dyn ExpenseStore>,
     tools: Vec<Box<dyn Tool>>,
 }
@@ -68,9 +72,10 @@ impl Agent {
         library: Arc<Library>,
         text: Arc<dyn TextModel>,
         images: Arc<dyn ImageModel>,
+        web: Arc<dyn WebSearch>,
         expenses: Arc<dyn ExpenseStore>,
     ) -> Self {
-        Self { library, text, images, expenses, tools: tools::all() }
+        Self { library, text, images, web, expenses, tools: tools::all() }
     }
 
     /// Carries out one request, reporting progress through `emit`. The last event is
@@ -87,6 +92,7 @@ impl Agent {
         let context = ToolContext {
             library: &self.library,
             images: self.images.as_ref(),
+            web: self.web.as_ref(),
             settings,
             skills,
             book: &request.book,
@@ -107,6 +113,7 @@ impl Agent {
         if worth_recording {
             let mut reply = ConversationEntry::assistant(transcript.text.trim());
             reply.actions = transcript.actions;
+            reply.sources = context.ledger.sources();
             reply.checkpoint = checkpoint;
             reply.cost = cost;
             let turn = vec![ConversationEntry::user(request.prompt.trim()), reply];
@@ -144,7 +151,12 @@ impl Agent {
             let chat = ChatRequest {
                 model: context.settings.text_model.clone(),
                 messages: messages.clone(),
-                tools: self.tools.iter().map(|tool| tool.spec()).collect(),
+                tools: self
+                    .tools
+                    .iter()
+                    .filter(|tool| tool.is_available(context.settings))
+                    .map(|tool| tool.spec())
+                    .collect(),
                 temperature: context.settings.temperature,
                 max_output_tokens: context.settings.max_output_tokens,
             };
@@ -323,7 +335,7 @@ impl Agent {
         let tool = self
             .tools
             .iter()
-            .find(|tool| tool.spec().name == name)
+            .find(|tool| tool.spec().name == name && tool.is_available(context.settings))
             .ok_or_else(|| Error::Invalid(format!("there is no tool named {name}")))?;
         let arguments = if arguments.trim().is_empty() { "{}" } else { arguments };
         let arguments: Value = serde_json::from_str(arguments)

@@ -80,6 +80,8 @@ pub struct AiSettings {
     pub max_output_tokens: u32,
     /// Upper bound on model calls in one run.
     pub max_steps: u32,
+    /// Lets the AI look things up on the web.
+    pub web_search: bool,
     /// Past conversation entries sent with each request.
     pub history_length: u32,
     /// Standing instructions added to every request.
@@ -134,6 +136,7 @@ impl Default for AiSettings {
             temperature: None,
             max_output_tokens: 16_000,
             max_steps: 24,
+            web_search: true,
             history_length: 12,
             instructions: String::new(),
             image_style: String::new(),

@@ -17,7 +17,8 @@ use bookmark_core::{
     Error, Library, Result,
     ai::{
         ChatRequest, Completion, FinishReason, GeneratedImage, ImageModel, ImageRequest, Message,
-        StreamEvent, StreamSink, TextModel, ToolCall, Usage,
+        SearchAnswer, SearchRequest, Source, StreamEvent, StreamSink, TextModel, ToolCall, Usage,
+        WebSearch,
     },
     book::{Book, BookDetails, Division},
     context::ContextKind,
@@ -122,11 +123,28 @@ impl ImageModel for Painter {
     }
 }
 
+#[derive(Default)]
+struct Web(Mutex<Vec<SearchRequest>>);
+
+#[async_trait]
+impl WebSearch for Web {
+    async fn search(&self, request: SearchRequest) -> Result<SearchAnswer> {
+        self.0.lock().unwrap().push(request);
+        Ok(SearchAnswer {
+            text: "Keepers wound the clockwork every four hours.".into(),
+            sources: vec![Source { title: "Lamps".into(), url: "https://a.org/lamps".into() }],
+            searched: true,
+            usage: paid(0.02),
+        })
+    }
+}
+
 struct World {
     _dir: tempfile::TempDir,
     library: Arc<Library>,
     script: Arc<Script>,
     painter: Arc<Painter>,
+    web: Arc<Web>,
     expenses: Arc<Expenses>,
     book: Book,
     settings: AiSettings,
@@ -144,6 +162,7 @@ impl World {
             library,
             script: Arc::new(script),
             painter: Arc::default(),
+            web: Arc::default(),
             expenses: Arc::default(),
             book,
             settings: AiSettings::default(),
@@ -185,6 +204,7 @@ impl World {
             self.library.clone(),
             self.script.clone(),
             self.painter.clone(),
+            self.web.clone(),
             self.expenses.clone(),
         );
         let events = Mutex::new(Vec::new());
@@ -335,6 +355,46 @@ async fn an_answer_cut_off_by_the_output_limit_can_be_resumed() {
     let requests = world.script.requests.lock().unwrap();
     assert!(
         matches!(requests[1].messages.last(), Some(Message::ToolResult { content, .. }) if content.contains("output limit"))
+    );
+}
+
+#[tokio::test]
+async fn looks_up_a_fact_and_keeps_its_source() {
+    let ask = || ("search_web", json!({"question": "How was a lamp\n kept turning?"}));
+    let world = World::new(vec![Turn::Call(vec![ask(), ask()]), Turn::Say("Every four hours.")]);
+    let events = world.run(world.request()).await;
+
+    let searches = world.web.0.lock().unwrap();
+    assert_eq!(searches[0].question, "How was a lamp kept turning?");
+    assert_eq!(searches[0].model, world.settings.text_model);
+    let requests = world.script.requests.lock().unwrap();
+    assert!(
+        matches!(requests[1].messages.last(), Some(Message::ToolResult { content, .. }) if content.contains("clockwork") && content.contains("https://a.org/lamps"))
+    );
+    assert!(
+        matches!(events.last(), Some(AgentEvent::Finished { cost, .. }) if (cost - 0.06).abs() < 1e-9)
+    );
+    let conversation = world.library.conversation(&world.book.id).unwrap();
+    assert_eq!(conversation[1].sources.len(), 1, "a page found twice is one source");
+    assert!(conversation[1].checkpoint.is_none(), "nothing in the book changed");
+}
+
+#[tokio::test]
+async fn searches_are_limited_and_can_be_refused() {
+    let many = (0..9).map(|_| ("search_web", json!({"question": "Why?"}))).collect();
+    let mut world = World::new(vec![Turn::Call(many), Turn::Say("Enough.")]);
+    world.run(world.request()).await;
+    assert_eq!(world.web.0.lock().unwrap().len(), 6);
+
+    let ask = Turn::Call(vec![("search_web", json!({"question": "Why?"}))]);
+    world = World::new(vec![ask, Turn::Say("I cannot.")]);
+    world.settings.web_search = false;
+    world.run(world.request()).await;
+    assert!(world.web.0.lock().unwrap().is_empty());
+    let requests = world.script.requests.lock().unwrap();
+    assert!(requests[0].tools.iter().all(|tool| tool.name != "search_web"));
+    assert!(
+        matches!(&requests[0].messages[0], Message::System(text) if !text.contains("search_web"))
     );
 }
 

@@ -5,14 +5,15 @@
 mod chapters;
 mod context;
 mod images;
+mod search;
 mod skill;
 
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use async_trait::async_trait;
 use bookmark_core::{
     Error, Library, Result,
-    ai::{ImageModel, ToolSpec, Usage},
+    ai::{ImageModel, Source, ToolSpec, Usage, WebSearch},
     book::{Book, ChapterMeta},
     id::{BookId, CheckpointId},
     ports::ExpenseStore,
@@ -27,16 +28,24 @@ use crate::{events::Change, skills::SkillRegistry};
 pub const WRITE_CHAPTER: &str = "write_chapter";
 pub const APPEND_TO_CHAPTER: &str = "append_to_chapter";
 pub const CREATE_COVER: &str = "create_cover";
+pub const SEARCH_WEB: &str = "search_web";
 
 #[async_trait]
 pub trait Tool: Send + Sync {
     fn spec(&self) -> ToolSpec;
+
+    /// Whether the author's settings allow it.
+    fn is_available(&self, _: &AiSettings) -> bool {
+        true
+    }
+
     async fn run(&self, context: &ToolContext<'_>, args: Value) -> Result<ToolOutput>;
 }
 
 pub struct ToolContext<'a> {
     pub library: &'a Library,
     pub images: &'a dyn ImageModel,
+    pub web: &'a dyn WebSearch,
     pub settings: &'a AiSettings,
     pub skills: &'a SkillRegistry,
     pub book: &'a BookId,
@@ -44,11 +53,18 @@ pub struct ToolContext<'a> {
     pub ledger: Ledger,
 }
 
-/// What a run has spent and how to undo it.
+/// What a run has spent and found, and how to undo it.
 #[derive(Default)]
 pub struct Ledger {
     checkpoint: Mutex<Option<CheckpointId>>,
     cost: Mutex<f64>,
+    searches: Mutex<Searches>,
+}
+
+#[derive(Default)]
+struct Searches {
+    count: usize,
+    sources: Vec<Source>,
 }
 
 impl Ledger {
@@ -58,6 +74,32 @@ impl Ledger {
 
     pub fn cost(&self) -> f64 {
         *self.cost.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn searches(&self) -> MutexGuard<'_, Searches> {
+        self.searches.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Counts one more search, if fewer than `limit` were made.
+    fn may_search(&self, limit: usize) -> bool {
+        let mut searches = self.searches();
+        let may = searches.count < limit;
+        searches.count += usize::from(may);
+        may
+    }
+
+    fn add_sources(&self, found: Vec<Source>) {
+        let known = &mut self.searches().sources;
+        for source in found {
+            if known.iter().all(|other| other.url != source.url) {
+                known.push(source);
+            }
+        }
+    }
+
+    /// Pages found on the web, once each.
+    pub fn sources(&self) -> Vec<Source> {
+        self.searches().sources.clone()
     }
 
     pub fn checkpoint(&self) -> Option<CheckpointId> {
@@ -118,6 +160,7 @@ pub fn all() -> Vec<Box<dyn Tool>> {
         Box::new(context::SaveContext),
         Box::new(images::IllustrateChapter),
         Box::new(images::CreateCover),
+        Box::new(search::SearchWeb),
     ]
 }
 
@@ -153,7 +196,7 @@ mod tests {
                 assert!(spec.parameters["properties"].get(name).is_some(), "{}.{name}", spec.name);
             }
         }
-        for known in [WRITE_CHAPTER, APPEND_TO_CHAPTER, CREATE_COVER] {
+        for known in [WRITE_CHAPTER, APPEND_TO_CHAPTER, CREATE_COVER, SEARCH_WEB] {
             assert!(names.contains(known));
         }
     }

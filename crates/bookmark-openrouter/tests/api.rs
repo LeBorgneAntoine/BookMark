@@ -10,7 +10,7 @@ use bookmark_core::{
     Error, Result,
     ai::{
         ChatRequest, Completion, FinishReason, ImageModel, ImageRequest, ImageShape, Message,
-        Price, StreamEvent, TextModel, ToolCall, ToolSpec, Usage,
+        Price, SearchRequest, Source, StreamEvent, TextModel, ToolCall, ToolSpec, Usage, WebSearch,
     },
     ports::SecretStore,
 };
@@ -285,6 +285,38 @@ async fn reads_what_is_left_on_the_account() {
         .mount(&server)
         .await;
     assert_eq!(client(&server).credits("good").await.unwrap().left(), 74.75);
+}
+
+#[tokio::test]
+async fn searches_the_web_and_names_its_sources() {
+    let server = MockServer::start().await;
+    let citation = |url: &str| json!({"type": "url_citation", "url_citation": {"url": url, "title": "Lamps", "start_index": 0, "end_index": 5}});
+    Mock::given(path("/chat/completions"))
+        .and(header("authorization", "Bearer test-key"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "choices": [{"index": 0, "finish_reason": "stop", "message": {
+                "role": "assistant", "content": " By clockwork. ",
+                "annotations": [citation("https://a.org"), citation("https://a.org")],
+            }}],
+            "usage": {"prompt_tokens": 3000, "completion_tokens": 90, "cost": 0.012,
+                "server_tool_use_details": {"web_search_requests": 1}},
+        })))
+        .mount(&server)
+        .await;
+    let request = SearchRequest {
+        model: "a/b".into(),
+        instructions: "Look it up.".into(),
+        question: "How?".into(),
+    };
+    let answer = client(&server).search(request).await.unwrap();
+    assert_eq!((answer.text.as_str(), answer.searched), ("By clockwork.", true));
+    assert_eq!(answer.sources, [Source { title: "Lamps".into(), url: "https://a.org".into() }]);
+    assert_eq!(answer.usage.cost, 0.012);
+
+    let sent: Value = server.received_requests().await.unwrap()[0].body_json().unwrap();
+    assert_eq!(sent["tools"][0]["type"], "openrouter:web_search");
+    assert_eq!(sent["tools"][0]["parameters"]["engine"], "exa");
+    assert_eq!(sent["messages"][1]["content"], "How?");
 }
 
 /// Talks to the real, public catalogues. Run with `cargo test -- --ignored`.

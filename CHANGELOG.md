@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.2
+
+- The AI can look things up on the web when the story needs a real fact: a place, a period, a trade. Its sources appear under its answer and open in your browser. Switch it off in Settings › Artificial intelligence
+
 ## 0.2.1
 
 - The lists of models show what each one costs: per million tokens read and written, per picture, or free
