@@ -10,7 +10,8 @@ use std::{
 
 use async_trait::async_trait;
 use bookmark_agent::{
-    Agent, AgentEvent, RunRequest, START_BOOK, SkillRegistry,
+    AUTO_SKILL, Agent, AgentEvent, END_STORY, OFFER_SKILL, REVIEW_SKILL, RunRequest, START_BOOK,
+    SkillRegistry,
     events::{Change, ProseMode},
 };
 use bookmark_core::{
@@ -49,6 +50,9 @@ impl ExpenseStore for Expenses {
 
 enum Turn {
     Say(&'static str),
+    Tell(String),
+    /// Streams a text, then waits forever.
+    Trail(String),
     Call(Vec<(&'static str, Value)>),
     /// Streams part of a tool call's arguments, then waits forever.
     Hang(&'static str, &'static str),
@@ -73,6 +77,16 @@ impl TextModel for Script {
             Turn::Say(text) => {
                 sink(StreamEvent::Text(text.into()));
                 completion.text = text.into();
+            }
+            Turn::Tell(text) => {
+                for word in text.split_inclusive(' ') {
+                    sink(StreamEvent::Text(word.into()));
+                }
+                completion.text = text;
+            }
+            Turn::Trail(text) => {
+                sink(StreamEvent::Text(text));
+                std::future::pending::<()>().await;
             }
             Turn::Call(calls) => {
                 completion.finish = FinishReason::ToolCalls;
@@ -165,7 +179,12 @@ impl World {
             web: Arc::default(),
             expenses: Arc::default(),
             book,
-            settings: AiSettings::default(),
+            // Extra steps after each chapter, tried on their own below.
+            settings: AiSettings {
+                offer_directions: false,
+                second_reader: false,
+                ..Default::default()
+            },
         }
     }
 
@@ -396,6 +415,331 @@ async fn searches_are_limited_and_can_be_refused() {
     assert!(
         matches!(&requests[0].messages[0], Message::System(text) if !text.contains("search_web"))
     );
+}
+
+fn three_ways() -> Value {
+    let way = |title: &str| json!({"title": title, "text": "Somebody picks up."});
+    json!({"directions": [way("Run"), way("Stay"), way("Ask")]})
+}
+
+fn write_one() -> Vec<Turn> {
+    vec![
+        Turn::Call(vec![("write_chapter", json!({"chapter": 1, "content": "The lamp was out."}))]),
+        Turn::Say("The chapter is there."),
+    ]
+}
+
+/// A book with an empty chapter, whose author wants directions.
+fn at_the_crossroads(turns: Vec<Turn>) -> World {
+    let mut world = World::new(turns);
+    world.library.create_chapter(&world.book.id, "Dusk", "", None).unwrap();
+    world.settings.offer_directions = true;
+    world
+}
+
+#[tokio::test]
+async fn a_new_chapter_ends_with_directions_to_choose_from() {
+    let mut turns = write_one();
+    // It is held to this one task, and corrected when it does it badly.
+    turns.push(Turn::Call(vec![
+        ("create_chapter", json!({"title": "Next", "summary": ""})),
+        ("offer_directions", json!({"directions": []})),
+    ]));
+    turns.push(Turn::Call(vec![("offer_directions", three_ways())]));
+    let world = at_the_crossroads(turns);
+    let events = world.run(world.request()).await;
+
+    let book = world.library.book(&world.book.id).unwrap();
+    assert_eq!(book.directions().len(), 3);
+    assert_eq!(book.chapters.len(), 1);
+    assert!(
+        matches!(events.last(), Some(AgentEvent::Finished { step_limit_reached: false, .. })),
+        "it stops there, without another answer to pay for"
+    );
+    let requests = world.script.requests.lock().unwrap();
+    assert!(
+        matches!(requests[2].messages.last(), Some(Message::User(text)) if text.contains("# Offering directions"))
+    );
+    // Undoing the chapter also takes its directions away.
+    let conversation = world.library.conversation(&world.book.id).unwrap();
+    assert_eq!(conversation[1].text, "The chapter is there.");
+    let checkpoint = conversation[1].checkpoint.clone().unwrap();
+    world.library.restore(&world.book.id, &checkpoint).unwrap();
+    assert!(world.library.book(&world.book.id).unwrap().directions().is_empty());
+}
+
+#[tokio::test]
+async fn missing_directions_never_spoil_the_chapter() {
+    for last in [
+        Turn::Fail(|| Error::PaymentRequired),
+        Turn::Say("1. She runs. 2. She stays. 3. Her father is alive."),
+    ] {
+        let mut turns = write_one();
+        turns.push(last);
+        let world = at_the_crossroads(turns);
+        let events = world.run(world.request()).await;
+        assert!(matches!(events.last(), Some(AgentEvent::Finished { .. })));
+        assert_eq!(world.content(0), "The lamp was out.");
+        let conversation = world.library.conversation(&world.book.id).unwrap();
+        assert_eq!(conversation[1].text, "The chapter is there.");
+        let said =
+            |e: &AgentEvent| matches!(e, AgentEvent::Text { delta } if delta.contains("father"));
+        assert!(!events.iter().any(said), "what it says instead could spoil the story");
+    }
+}
+
+#[tokio::test]
+async fn directions_are_not_imposed() {
+    // Neither after an ending nor when the author does not want them: a further model call
+    // would fail this test.
+    let world = at_the_crossroads(write_one());
+    world.run(RunRequest { skill: Some(END_STORY.into()), ..world.request() }).await;
+    let mut world = at_the_crossroads(write_one());
+    world.settings.offer_directions = false;
+    world.run(world.request()).await;
+
+    // They can always be asked for, and there is nothing to undo.
+    let world = World::new(vec![
+        Turn::Call(vec![("offer_directions", three_ways())]),
+        Turn::Say("Your turn."),
+    ]);
+    world.chapter("Dusk", "The sea was flat.");
+    world.run(RunRequest { skill: Some(OFFER_SKILL.into()), ..world.request() }).await;
+    assert_eq!(world.library.book(&world.book.id).unwrap().directions().len(), 3);
+    let conversation = world.library.conversation(&world.book.id).unwrap();
+    assert!(conversation[1].checkpoint.is_none());
+}
+
+#[tokio::test]
+async fn a_chapter_written_again_gets_new_directions() {
+    let mut turns = write_one();
+    turns.push(Turn::Call(vec![("offer_directions", three_ways())]));
+    turns.extend(write_one());
+    let way = |title: &str| json!({"title": title, "text": ""});
+    let others = json!({"directions": [way("Swim"), way("Lie"), way("Wait")]});
+    turns.push(Turn::Call(vec![("offer_directions", others)]));
+    let world = at_the_crossroads(turns);
+    world.run(world.request()).await;
+    world.run(world.request()).await;
+    assert_eq!(world.library.book(&world.book.id).unwrap().directions()[0].title, "Swim");
+}
+
+fn remarks(list: &[(&str, &str)]) -> Value {
+    let remark = |(quote, new): &(&str, &str)| json!({"kind": "flat", "quote": quote, "new_text": new, "note": "Dull."});
+    json!({"remarks": list.iter().map(remark).collect::<Vec<_>>()})
+}
+
+fn open_remarks(world: &World) -> Vec<String> {
+    let book = world.library.book(&world.book.id).unwrap();
+    book.open_remarks().map(|remark| remark.quote.clone()).collect()
+}
+
+#[tokio::test]
+async fn a_new_chapter_is_read_again_by_another_model() {
+    let mut turns = write_one();
+    // It is told when it misquotes, and what it can still use is kept.
+    turns.push(Turn::Call(vec![("report_remarks", remarks(&[("The lamp was off.", "Dark.")]))]));
+    turns.push(Turn::Call(vec![("report_remarks", remarks(&[("The lamp was out.", "Dark.")]))]));
+    turns.push(Turn::Call(vec![("offer_directions", three_ways())]));
+    let mut world = at_the_crossroads(turns);
+    world.settings.second_reader = true;
+    world.settings.reader_model = "small/reader".into();
+    let events = world.run(world.request()).await;
+
+    assert!(matches!(events.last(), Some(AgentEvent::Finished { .. })));
+    assert_eq!(open_remarks(&world), ["The lamp was out."]);
+    assert_eq!(world.content(0), "The lamp was out.", "only the author changes it");
+    let requests = world.script.requests.lock().unwrap();
+    let models: Vec<_> = requests.iter().map(|request| request.model.as_str()).collect();
+    let writer = world.settings.text_model.as_str();
+    assert_eq!(models, [writer, writer, "small/reader", "small/reader", writer]);
+    assert_eq!(requests[2].tools.len(), 1);
+    assert!(
+        matches!(requests[3].messages.last(), Some(Message::ToolResult { content, .. }) if content.contains("copy it exactly"))
+    );
+    assert_eq!(world.expenses.0.lock().unwrap()[2].model.as_deref(), Some("small/reader"));
+
+    // Undoing the chapter also takes its remarks away.
+    let conversation = world.library.conversation(&world.book.id).unwrap();
+    let checkpoint = conversation[1].checkpoint.clone().unwrap();
+    world.library.restore(&world.book.id, &checkpoint).unwrap();
+    assert!(open_remarks(&world).is_empty());
+}
+
+#[tokio::test]
+async fn a_missing_reader_never_spoils_the_chapter() {
+    let silent = || Turn::Say("Lovely! Her father is alive, by the way.");
+    for last in [vec![Turn::Fail(|| Error::PaymentRequired)], vec![silent(), silent()]] {
+        let mut turns = write_one();
+        turns.extend(last);
+        let mut world = at_the_crossroads(turns);
+        world.settings.offer_directions = false;
+        world.settings.second_reader = true;
+        let events = world.run(world.request()).await;
+        assert!(matches!(events.last(), Some(AgentEvent::Finished { .. })));
+        let conversation = world.library.conversation(&world.book.id).unwrap();
+        assert_eq!(conversation[1].text, "The chapter is there.");
+        assert!(!conversation[1].actions.last().unwrap().ok, "it is said");
+        assert!(!events.iter().any(|event| format!("{event:?}").contains("father")));
+    }
+
+    // Stopping it keeps the chapter too.
+    let mut turns = write_one();
+    turns.push(Turn::Hang("report_remarks", "{"));
+    let mut world = at_the_crossroads(turns);
+    world.settings.second_reader = true;
+    let reading =
+        |e: &AgentEvent| matches!(e, AgentEvent::ToolStarted { tool } if tool == "report_remarks");
+    let events = world.run_until(world.request(), reading).await;
+    assert!(matches!(events.last(), Some(AgentEvent::Finished { .. })));
+    assert_eq!(world.content(0), "The lamp was out.");
+}
+
+#[tokio::test]
+async fn the_author_can_ask_for_a_second_reader() {
+    let mut world = World::new(vec![
+        Turn::Call(vec![("report_remarks", remarks(&[("flat", "still")]))]),
+        Turn::Call(vec![("report_remarks", remarks(&[]))]),
+        Turn::Fail(|| Error::PaymentRequired),
+    ]);
+    world.chapter("Dusk", "The sea was flat.");
+    let first = world.library.book(&world.book.id).unwrap().chapters[0].id.clone();
+    let ask = RunRequest {
+        skill: Some(REVIEW_SKILL.into()),
+        chapter: Some(first.clone()),
+        ..world.request()
+    };
+    world.run(ask.clone()).await;
+    assert_eq!(open_remarks(&world), ["flat"]);
+    let conversation = world.library.conversation(&world.book.id).unwrap();
+    assert_eq!(conversation[1].actions[0].target, "Dusk");
+    assert!(conversation[1].checkpoint.is_none(), "nothing to undo");
+
+    world.run(ask.clone()).await;
+    assert!(open_remarks(&world).is_empty(), "nothing left to say");
+    // Asked for on its own, a failure is one.
+    let events = world.run(ask.clone()).await;
+    assert!(matches!(events.last(), Some(AgentEvent::Failed { .. })));
+
+    world.library.write_chapter(&world.book.id, &first, "").unwrap();
+    world.settings.second_reader = true;
+    let events = world.run(ask).await;
+    assert!(matches!(events.last(), Some(AgentEvent::Failed { .. })), "nothing to read");
+}
+
+fn prose(sentence: &str) -> String {
+    vec![sentence; 30].join(" ")
+}
+
+fn ahead(world: &World) -> RunRequest {
+    RunRequest { skill: Some(AUTO_SKILL.into()), ..world.request() }
+}
+
+fn asked(world: &World, request: usize) -> String {
+    match &world.script.requests.lock().unwrap()[request].messages[1] {
+        Message::User(text) => text.clone(),
+        other => panic!("{other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn a_story_goes_on_ahead_of_its_reader() {
+    let after = "<summary>Ada lands.</summary><memory>character | Bo | A dog that bites\n\
+                 character | Ada | Has lost her boat</memory><notes>Bo will bite.</notes>";
+    let world = World::new(vec![
+        Turn::Tell(format!("# Chapter 2: The Quay\n\n{}\n\n{after}", prose("She lands."))),
+        Turn::Tell(prose("Bo barks.")),
+    ]);
+    world.chapter("Mine", "The boat left.");
+    let ada = bookmark_core::context::ContextData {
+        kind: ContextKind::Character,
+        name: "Ada".into(),
+        summary: "Clockmaker".into(),
+        details: "Grey eyes.".into(),
+        pinned: true,
+        related: Vec::new(),
+    };
+    world.library.save_context(&world.book.id, None, ada).unwrap();
+    world.library.start_auto(&world.book.id).unwrap();
+    world.library.wish(&world.book.id, "A dog appears").unwrap();
+
+    let events = world.run(ahead(&world)).await;
+    assert!(matches!(events.last(), Some(AgentEvent::Finished { cost, .. }) if *cost > 0.0));
+    let shown: String = events
+        .iter()
+        .filter_map(|e| match e {
+            AgentEvent::Prose { delta, mode: ProseMode::Append, .. } => Some(delta.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(shown, prose("She lands."), "shown while it is written");
+    assert_eq!((world.content(0), world.content(1)), ("The boat left.".into(), shown));
+    let book = world.library.book(&world.book.id).unwrap();
+    assert_eq!((&*book.chapters[1].title, &*book.chapters[1].summary), ("The Quay", "Ada lands."));
+    assert_eq!((&*book.auto.notes, book.auto.wishes.len()), ("Bo will bite.", 0));
+    let entries = world.library.context(&world.book.id).unwrap();
+    assert_eq!((&*entries[1].data.name, &*entries[1].data.summary), ("Bo", "A dog that bites"));
+    let ada = &entries[0].data;
+    assert!(ada.summary == "Has lost her boat" && ada.details == "Grey eyes." && ada.pinned);
+
+    world.run(ahead(&world)).await;
+    assert!(world.content(1).contains("She lands.\n\nBo barks."));
+    let (first, second) = (asked(&world, 0), asked(&world, 1));
+    assert!(first.contains("The boat left.") && first.contains("- A dog appears"));
+    assert!(first.contains("Begin chapter 2"));
+    assert!(second.contains("Go on with chapter 2") && second.contains("Bo will bite."));
+    assert!(!second.contains("A dog appears"));
+    // It has its own instructions, no tools, and leaves the conversation alone.
+    assert!(world.script.requests.lock().unwrap().iter().all(|r| r.tools.is_empty()));
+    assert!(world.library.conversation(&world.book.id).unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn an_interrupted_part_keeps_its_whole_sentences() {
+    let world = World::new(vec![
+        Turn::Trail("# Quay\n\nShe lands. The dog ba".into()),
+        Turn::Tell(prose("It barks.")),
+    ]);
+    world.library.start_auto(&world.book.id).unwrap();
+    let written = |e: &AgentEvent| matches!(e, AgentEvent::Prose { .. });
+    let events = world.run_until(ahead(&world), written).await;
+    assert_eq!(events.last(), Some(&AgentEvent::Cancelled));
+    assert_eq!(world.content(0), "She lands.");
+    world.run(ahead(&world)).await;
+    assert_eq!(world.content(0), format!("She lands.\n\n{}", prose("It barks.")));
+}
+
+#[tokio::test]
+async fn excuses_never_reach_the_book() {
+    let sorry = || Turn::Say("# Sorry\n\nI cannot write this.");
+    let world = World::new(vec![sorry(), Turn::Tell(prose("It rains.")), sorry(), sorry()]);
+    world.library.start_auto(&world.book.id).unwrap();
+    let events = world.run(ahead(&world)).await;
+    assert!(matches!(events.last(), Some(AgentEvent::Finished { .. })));
+    assert_eq!(world.content(0), prose("It rains."));
+
+    let events = world.run(ahead(&world)).await;
+    assert!(matches!(events.last(), Some(AgentEvent::Failed { .. })));
+    assert_eq!(world.content(0), prose("It rains."));
+}
+
+#[tokio::test]
+async fn a_story_can_be_brought_to_its_end() {
+    let world = World::new(vec![
+        Turn::Tell(format!("# One\n\n{}", prose("It ends soon."))),
+        Turn::Tell(prose("It nearly ends.")),
+        Turn::Tell(prose("It ends.")),
+    ]);
+    world.library.start_auto(&world.book.id).unwrap();
+    world.library.end_auto(&world.book.id).unwrap();
+    for _ in 0..3 {
+        assert!(!world.library.book(&world.book.id).unwrap().finished);
+        world.run(ahead(&world)).await;
+    }
+    assert!(asked(&world, 0).contains("3 parts are left"));
+    assert!(asked(&world, 2).contains("the very last page"));
+    let book = world.library.book(&world.book.id).unwrap();
+    assert!(book.finished && !book.auto.on);
 }
 
 #[tokio::test]

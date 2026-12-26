@@ -132,6 +132,8 @@ fn write(
     context
         .library
         .edit_chapter(context.book, &meta.id, |current| Ok(edit(current, &args.content)))?;
+    context.library.withdraw_directions(context.book, &meta.id)?;
+    context.ledger.add_written(&meta.id);
     let words = context.load_book()?.chapter(&meta.id)?.word_count;
     Ok(ToolOutput {
         content: format!("Saved. The chapter now has {words} words."),

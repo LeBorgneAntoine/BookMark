@@ -10,6 +10,7 @@ use bookmark_core::{
     book::{Book, BookDetails},
     context::{ContextData, ContextKind},
     conversation::ConversationEntry,
+    review::{RemarkKind, Suggestion},
 };
 use bookmark_storage::FileBookStore;
 use tempfile::TempDir;
@@ -24,6 +25,35 @@ fn library() -> (TempDir, Library) {
 
 fn book(library: &Library, title: &str) -> Book {
     library.create_book(BookDetails { title: title.into(), ..Default::default() }).unwrap()
+}
+
+#[test]
+fn a_story_goes_on_part_by_part_and_can_be_undone() {
+    use bookmark_core::auto::{Place, WrittenPart};
+    let (_dir, library) = library();
+    let id = book(&library, "Salt").id;
+    let mine = library.create_chapter(&id, "Mine", "", None).unwrap().id;
+    library.write_chapter(&id, &mine, "The sea was flat.").unwrap();
+    let before = library.start_auto(&id).unwrap();
+    assert_eq!(library.book(&id).unwrap().next_part().place, Place::New);
+
+    let next = library.create_chapter(&id, "Next", "", None).unwrap().id;
+    let part = |text: &str| WrittenPart { text: text.into(), ..Default::default() };
+    library.wish(&id, " Rain ").unwrap();
+    library.save_part(&id, &next, &part("One."), true).unwrap();
+    library.save_part(&id, &next, &part("Two."), true).unwrap();
+    assert_eq!(library.chapter(&id, &next).unwrap().content, "One.\n\nTwo.");
+    let now = library.book(&id).unwrap();
+    assert_eq!(now.next_part().place, Place::Middle(next));
+    assert_eq!((now.auto.wishes, now.chapters[1].word_count), (vec!["Rain".to_owned()], 2));
+
+    // Undoing another change after it was stopped does not start it again.
+    let later = library.checkpoint(&id).unwrap();
+    library.stop_auto(&id).unwrap();
+    library.restore(&id, &later).unwrap();
+    assert!(!library.book(&id).unwrap().auto.on);
+    library.restore(&id, &before).unwrap();
+    assert_eq!(library.book(&id).unwrap().chapters.len(), 1);
 }
 
 fn character(name: &str) -> ContextData {
@@ -155,4 +185,51 @@ fn the_conversation_is_kept_with_the_book() {
     assert_eq!(library.conversation(&b.id).unwrap()[0].text, "hi");
     library.clear_conversation(&b.id).unwrap();
     assert!(library.conversation(&b.id).unwrap().is_empty());
+}
+
+#[test]
+fn remarks_are_accepted_taken_back_or_refused() {
+    let (_dir, library) = library();
+    let b = book(&library, "Remarks");
+    let chapter = library.create_chapter(&b.id, "One", "", None).unwrap().id;
+    let text = "The sea was flat. She felt fear.\n\nHe waited.";
+    library.write_chapter(&b.id, &chapter, text).unwrap();
+    let suggest = |quote: &str, replacement: &str| Suggestion {
+        kind: RemarkKind::Flat,
+        note: String::new(),
+        quote: quote.into(),
+        replacement: replacement.into(),
+    };
+    let three = vec![
+        suggest("She felt fear.", ""),
+        suggest("He waited.", "He left."),
+        suggest("flat", "low"),
+    ];
+    assert_eq!(library.review_chapter(&b.id, &chapter, three).unwrap(), 3);
+    let content = || library.chapter(&b.id, &chapter).unwrap().content;
+    let open = || -> Vec<_> { library.book(&b.id).unwrap().open_remarks().cloned().collect() };
+
+    let fear = open()[1].clone();
+    let correction = library.accept_remark(&b.id, &fear.id).unwrap();
+    assert_eq!(content(), "The sea was flat.\n\nHe waited.");
+    assert_eq!(library.book(&b.id).unwrap().chapters[0].word_count, 6);
+    assert_eq!(open().len(), 2);
+    assert!(library.accept_remark(&b.id, &fear.id).is_err(), "already done");
+    library.take_back(&b.id, &correction).unwrap();
+    assert_eq!(content(), text);
+    assert_eq!(open()[1], fear, "back in its place");
+
+    // Not once something else has changed.
+    let correction = library.accept_remark(&b.id, &fear.id).unwrap();
+    library.refuse_remarks(&b.id, Some(&open()[0].id)).unwrap();
+    library.write_chapter(&b.id, &chapter, "The sea was flat.\n\nHe ran.").unwrap();
+    assert!(library.take_back(&b.id, &correction).is_err());
+    assert!(open().is_empty(), "one is refused, the other has lost its passage");
+    assert_eq!(library.book(&b.id).unwrap().remarks.len(), 1);
+
+    library.review_chapter(&b.id, &chapter, vec![suggest("He ran.", "He fell.")]).unwrap();
+    library.refuse_remarks(&b.id, None).unwrap();
+    assert!(open().is_empty());
+    library.delete_chapter(&b.id, &chapter).unwrap();
+    assert!(library.book(&b.id).unwrap().remarks.is_empty());
 }

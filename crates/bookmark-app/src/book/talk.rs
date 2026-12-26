@@ -25,6 +25,7 @@ use gpui_component::{
 
 use super::{
     BookView,
+    remarks::count_label,
     writer::{Outcome, Progress},
 };
 use crate::{
@@ -55,10 +56,11 @@ impl BookView {
         if !self.talk_open {
             let above =
                 h_flex().absolute().bottom_full().left_0().right_0().mb_2().justify_center();
-            let line = match &self.run {
+            let line = match self.run.as_ref().filter(|run| !run.ahead) {
                 Some(run) => Some(status(&run.progress, cx).px_4()),
                 None => self
-                    .reply_line(cx)
+                    .stalled_line(cx)
+                    .or_else(|| self.reply_line(cx))
                     .or_else(|| self.invitation(cx))
                     .or_else(|| self.editing_line(cx)),
             };
@@ -77,12 +79,12 @@ impl BookView {
         let height = (window.viewport_size().height * 0.42).min(px(420.0));
         let from = self.conversation.len().saturating_sub(SHOWN);
         let last = self.conversation.len().wrapping_sub(1);
-        let running = self.is_running();
+        let running = self.is_answering();
         let mut messages: Vec<AnyElement> = Vec::new();
         for (index, entry) in self.conversation.iter().enumerate().skip(from) {
             messages.push(self.message(index, entry, index == last && !running, cx));
         }
-        if let Some(run) = &self.run {
+        if let Some(run) = self.run.as_ref().filter(|run| !run.ahead) {
             let progress = &run.progress;
             messages.push(bubble(progress.prompt.clone(), cx));
             messages.push(
@@ -176,6 +178,7 @@ impl BookView {
         let entry =
             self.conversation.last().filter(|entry| self.reply && entry.role != Role::User)?;
         let text = entry.text.split_whitespace().collect::<Vec<_>>().join(" ");
+        let remarks = self.book.open_remarks().count();
         Some(
             h_flex()
                 .max_w_full()
@@ -205,6 +208,15 @@ impl BookView {
                         .filter(|_| changed(&entry.actions))
                         .map(|checkpoint| self.undo(checkpoint, cx)),
                 )
+                .when(remarks > 0 && !self.remarks_open, |this| {
+                    this.child(
+                        Button::new("see-remarks")
+                            .xsmall()
+                            .icon(Icon::new(IconName::Glasses))
+                            .label(count_label(remarks))
+                            .on_click(cx.listener(|this, _, _, cx| this.show_remarks(true, cx))),
+                    )
+                })
                 .child(
                     icon_button("close-reply", IconName::X, tr!("common.close")).xsmall().on_click(
                         cx.listener(|this, _, _, cx| {
@@ -357,10 +369,12 @@ impl BookView {
     }
 }
 
-/// Whether an agent changed anything in the book.
+/// Whether an agent changed anything worth undoing.
 fn changed(actions: &[ActionRecord]) -> bool {
-    let reads =
-        |tool: &str| tool.starts_with("read_") || matches!(tool, "load_skill" | "search_web");
+    let reads = |tool: &str| {
+        tool.starts_with("read_")
+            || matches!(tool, "load_skill" | "search_web" | "offer_directions" | "report_remarks")
+    };
     actions.iter().any(|action| action.ok && !reads(&action.tool))
 }
 

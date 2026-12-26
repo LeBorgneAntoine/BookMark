@@ -36,6 +36,8 @@ pub struct Cover<'a> {
     pub author: &'a str,
     pub palette: u8,
     pub picture: Option<&'a RgbaImage>,
+    /// Shows the groove along the spine of a book that can be opened.
+    pub bound: bool,
 }
 
 impl Typesetter {
@@ -68,7 +70,7 @@ impl Typesetter {
         let font = Font { family, size, bold: false, italic: false, tracking: 0.0 };
         let mut y = 108.0;
         for line in self.cover_text(cover.title, font, width, size * 1.08) {
-            if let Content::Text { glyphs, baseline } = &line.content {
+            if let Content::Text { glyphs, baseline, .. } = &line.content {
                 self.draw(&mut canvas, glyphs, 56.0, y + baseline, text);
             }
             y += line.height;
@@ -79,11 +81,13 @@ impl Typesetter {
         }
         let font = Font { size: 19.0, tracking: 0.08, ..font };
         for line in self.cover_text(&cover.author.to_uppercase(), font, width, 26.0) {
-            if let Content::Text { glyphs, baseline } = &line.content {
+            if let Content::Text { glyphs, baseline, .. } = &line.content {
                 self.draw(&mut canvas, glyphs, 56.0, PAGE_HEIGHT - 92.0 + baseline, text);
             }
         }
-        hinge(&mut canvas);
+        if cover.bound {
+            hinge(&mut canvas);
+        }
         canvas.pixels
     }
 }

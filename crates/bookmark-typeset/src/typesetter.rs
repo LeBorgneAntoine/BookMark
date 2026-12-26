@@ -85,6 +85,9 @@ impl PageStyle {
     }
 }
 
+/// Letters of the last page never get smaller than this.
+const SMALLEST_CLOSING: f32 = 11.0;
+
 /// What is printed on the page after the last one.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Closing<'a> {
@@ -92,8 +95,8 @@ pub struct Closing<'a> {
     pub note: &'a str,
     /// Label and explanation of each framed choice.
     pub choices: &'a [(&'a str, &'a str)],
-    /// A last, discreet choice.
-    pub aside: &'a str,
+    /// Discreet choices below them, two on a line.
+    pub asides: &'a [&'a str],
 }
 
 /// Gives access to a book's pictures.
@@ -417,6 +420,17 @@ impl Typesetter {
             glyph.x -= bearing * cap_font.size / f32::from(font.metrics(&[]).units_per_em);
         }
         let source = text.to_source(0);
+        // The lines were made without the letter: count it again.
+        let printed: Arc<str> = format!("{}-", text.plain).into();
+        for line in &mut lines {
+            if let Content::Text { glyphs, text, .. } = &mut line.content {
+                *text = printed.clone();
+                for glyph in glyphs {
+                    glyph.shape.start += letter.len_utf8();
+                    glyph.shape.end += letter.len_utf8();
+                }
+            }
+        }
         if let Content::Text { glyphs, .. } = &mut lines[0].content {
             let glyph = Glyph { source: source..source + letter.len_utf8(), shape: glyph };
             glyphs.insert(0, glyph);
@@ -445,6 +459,8 @@ impl Typesetter {
     ) -> Vec<Line> {
         let leading = style.leading().max((font.size * 1.3).round());
         let glyphs = self.shape(text, font);
+        // With a hyphen at its end, for the lines that need one.
+        let printed: Arc<str> = format!("{}-", text.plain).into();
         let hyphen = self.shape(&Text::from("-"), font).into_iter().next();
         let hyphen_width = hyphen.as_ref().map_or(0.0, |glyph| glyph.w);
         let mut breaks = break_points(&text.plain, style.hyphenate.as_deref(), hyphen_width);
@@ -504,13 +520,14 @@ impl Typesetter {
                 if hyphenated && let Some(mut hyphen) = hyphen.clone() {
                     let end = placed.last().map_or(0, |glyph| glyph.source.end);
                     hyphen.x = x - last.space * stretch;
+                    (hyphen.start, hyphen.end) = (text.plain.len(), printed.len());
                     placed.push(Glyph { shape: hyphen, source: end..end });
                 }
                 Line {
                     height: leading,
                     space_before: 0.0,
                     glued: false,
-                    content: Content::Text { glyphs: placed, baseline },
+                    content: Content::Text { glyphs: placed, baseline, text: printed.clone() },
                 }
             })
             .collect()
@@ -523,7 +540,7 @@ impl Typesetter {
         for line in &mut lines {
             line.height = height;
             line.glued = true;
-            if let Content::Text { glyphs, baseline: at } = &mut line.content {
+            if let Content::Text { glyphs, baseline: at, .. } = &mut line.content {
                 *at = baseline(height, font.size);
                 let end = glyphs
                     .iter()
@@ -590,10 +607,15 @@ impl Typesetter {
                 self.text_lines(&ragged, &Text::from(entry.title.as_str()), font, &set);
             let number = self.shape(&Text::from(entry.page.as_str()), font);
             let width: f32 = number.iter().map(|glyph| glyph.w).sum();
-            if let Some(Line { content: Content::Text { glyphs, .. }, .. }) = entry_lines.last_mut()
+            if let Some(Line { content: Content::Text { glyphs, text, .. }, .. }) =
+                entry_lines.last_mut()
             {
+                let before = text.len() + 1;
+                *text = format!("{text} {}", entry.page).into();
                 glyphs.extend(number.into_iter().map(|mut shape| {
                     shape.x += area.width - width;
+                    shape.start += before;
+                    shape.end += before;
                     Glyph { shape, source: 0..0 }
                 }));
             }
@@ -628,12 +650,25 @@ impl Typesetter {
         single_page(lines, area)
     }
 
-    /// The page after the last one. Its choices, then its aside, are entries of the page.
+    /// The page after the last one. Its choices, then its asides, are entries of the page.
+    /// Everything has to fit, whatever the text of the book looks like, so its letters get
+    /// smaller until it does.
     pub fn closing_page(&mut self, style: &PageStyle, closing: &Closing<'_>) -> Page {
+        let height = style.text_area(Side::Left).height;
+        let mut size = style.font_size.min(18.0);
+        loop {
+            let page = self.closing_in(style, closing, size);
+            let used: f32 = page.lines.iter().map(|placed| placed.line.height).sum();
+            if used <= height || size <= SMALLEST_CLOSING {
+                return page;
+            }
+            size -= 1.0;
+        }
+    }
+
+    fn closing_in(&mut self, style: &PageStyle, closing: &Closing<'_>, size: f32) -> Page {
         let area = style.text_area(Side::Left);
         let family = style.font.family;
-        // Everything has to fit on one page, whatever the text of the book looks like.
-        let size = style.font_size.min(18.0);
         let leading = (size * 1.6).round();
         let font = Font { family, size, bold: false, italic: false, tracking: 0.0 };
         let italic = Font { italic: true, ..font };
@@ -641,7 +676,12 @@ impl Typesetter {
         // Centred text may be as wide as the page: rounding must not break a line.
         let width = area.width * 0.999;
 
-        let above = if closing.choices.is_empty() { 0.34 } else { 0.2 };
+        // The more there is to choose from, the higher the page begins.
+        let above = match closing.choices.len() {
+            0 => 0.34,
+            _ if closing.asides.len() < 2 => 0.18,
+            _ => 0.03,
+        };
         let mut lines = vec![space(area.height * above)];
         lines.extend(self.centered(closing.heading, Font { size: 26.0, ..font }, width, 36.0));
         let rule = Rect { x: area.width / 2.0 - 20.0, y: 16.0, width: 40.0, height: 0.8 };
@@ -652,12 +692,25 @@ impl Typesetter {
         }
         let mut lines = placed(lines);
 
-        let frame = Rect { x: area.width * 0.08, width: area.width * 0.84, ..Rect::default() };
+        let wide = closing.asides.len() > 1;
+        let share = if wide { 0.96 } else { 0.84 };
+        let frame = Rect {
+            x: area.width * (1.0 - share) / 2.0,
+            width: area.width * share,
+            ..Rect::default()
+        };
+        let room = (frame.width - size * 1.6, frame.x + size * 0.8);
         for (index, (label, hint)) in closing.choices.iter().enumerate() {
             let padding = (leading * 0.5).round();
             let mut inside = vec![space(padding)];
-            inside.extend(self.centered(label, Font { size: size * 1.12, ..font }, width, leading));
-            inside.extend(self.centered(hint, small, width, (leading * 0.9).round()));
+            let large = Font { size: size * 1.12, ..font };
+            for (text, font, height) in
+                [(label, large, leading), (hint, small, (leading * 0.82).round())]
+            {
+                if !text.is_empty() {
+                    inside.extend(shifted(self.centered(text, font, room.0, height), room.1));
+                }
+            }
             inside.push(space(padding));
             let height: f32 = inside.iter().map(|line| line.height).sum();
             let thin = 0.8;
@@ -676,27 +729,32 @@ impl Typesetter {
             lines.extend(sides.into_iter().chain(inside).map(|line| entry(line, index)));
             lines.extend(placed(vec![space((leading * 0.6).round())]));
         }
-        if !closing.aside.is_empty() {
-            lines.extend(placed(vec![space((leading * 0.6).round())]));
-            let index = closing.choices.len();
-            for line in self.centered(closing.aside, small, width, leading) {
-                let underline = match &line.content {
-                    Content::Text { glyphs, .. } => glyphs.first().zip(glyphs.last()),
-                    _ => None,
+        let mut index = closing.choices.len();
+        for row in closing.asides.chunks(2) {
+            lines.extend(placed(vec![space((leading * 0.4).round())]));
+            let column = area.width / row.len() as f32;
+            for (place, aside) in row.iter().enumerate() {
+                let text = self.centered(aside, small, column * 0.999, leading);
+                let height: f32 = text.iter().map(|line| line.height).sum();
+                for line in shifted(text, column * place as f32) {
+                    let rule = underline(&line, leading);
+                    lines.push(entry(line, index));
+                    lines.extend(rule.map(|line| entry(line, index)));
                 }
-                .map(|(first, last)| Rect {
-                    x: first.shape.x,
-                    y: -leading * 0.12,
-                    width: last.shape.x + last.shape.w - first.shape.x,
-                    height: 0.6,
-                });
-                lines.push(entry(line, index));
-                lines.extend(underline.map(|rect| {
-                    entry(Line { content: Content::Rule { rect }, ..space(0.0) }, index)
-                }));
+                // Back up, to put the next one beside it.
+                if place + 1 < row.len() {
+                    lines.extend(placed(vec![space(-height)]));
+                }
+                index += 1;
             }
         }
         stacked(lines, area)
+    }
+
+    pub(crate) fn folio_shapes(&mut self, folio: &str, style: &PageStyle) -> Vec<LayoutGlyph> {
+        let family = style.font.family;
+        let font = Font { family, size: 11.0, bold: false, italic: false, tracking: 0.0 };
+        self.shape(&Text::from(folio), font)
     }
 
     /// Glyphs of a text on a single line, or one line per line break.
@@ -854,6 +912,29 @@ fn baseline(height: f32, size: f32) -> f32 {
 
 fn space(height: f32) -> Line {
     Line { height, space_before: 0.0, glued: true, content: Content::Space }
+}
+
+/// Moves text to the right.
+fn shifted(mut lines: Vec<Line>, by: f32) -> Vec<Line> {
+    for line in &mut lines {
+        if let Content::Text { glyphs, .. } = &mut line.content {
+            glyphs.iter_mut().for_each(|glyph| glyph.shape.x += by);
+        }
+    }
+    lines
+}
+
+/// A thin rule to put right after a line of text.
+fn underline(line: &Line, leading: f32) -> Option<Line> {
+    let Content::Text { glyphs, .. } = &line.content else { return None };
+    let (first, last) = glyphs.first().zip(glyphs.last())?;
+    let rect = Rect {
+        x: first.shape.x,
+        y: -leading * 0.12,
+        width: last.shape.x + last.shape.w - first.shape.x,
+        height: 0.6,
+    };
+    Some(Line { content: Content::Rule { rect }, ..space(0.0) })
 }
 
 fn glue(lines: &mut [Line]) {

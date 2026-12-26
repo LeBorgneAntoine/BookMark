@@ -8,17 +8,23 @@
 //! - [`prompt`]: what the model knows about the book when a run starts.
 
 mod args;
+mod auto;
 mod beginning;
+mod crossroads;
 mod draft;
 pub mod events;
 mod prompt;
+mod review;
 mod run;
 pub mod skills;
 mod text;
 mod tools;
 
+pub use auto::{AUTO_SKILL, CONTINUE_STORY};
 pub use beginning::START_BOOK;
+pub use crossroads::{END_STORY, OFFER_SKILL};
 pub use events::{AgentEvent, Change, ProseMode};
+pub use review::{REPORT_REMARKS, REVIEW_SKILL};
 pub use run::{Agent, RunRequest};
 pub use skills::{Skill, SkillInfo, SkillRegistry};
-pub use tools::{APPEND_TO_CHAPTER, WRITE_CHAPTER};
+pub use tools::{APPEND_TO_CHAPTER, OFFER_DIRECTIONS, WRITE_CHAPTER};

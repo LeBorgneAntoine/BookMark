@@ -25,6 +25,7 @@ use gpui_component::{
 
 use crate::{
     book::{
+        Format,
         beginning::{Created, NewBookForm},
         forms::{BookForm, Saved},
     },
@@ -151,6 +152,12 @@ impl LibraryView {
         open_form(form, tr!("form.edit_book"), tr!("common.save"), 640.0, window, cx);
     }
 
+    fn export(&mut self, id: &BookId, format: Format, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(book) = self.books.iter().find(|book| &book.id == id) {
+            crate::book::export(book, format, window, cx);
+        }
+    }
+
     fn delete_book(&mut self, id: BookId, window: &mut Window, cx: &mut Context<Self>) {
         let title = self.books.iter().find(|book| book.id == id).map(|book| book.title.clone());
         let view = cx.entity();
@@ -218,6 +225,7 @@ impl LibraryView {
         };
         let view = cx.entity();
         let menu_id = id.clone();
+        let unwritten = book.word_count == 0;
         let menu = icon_button(("book-menu", index), IconName::Ellipsis, tr!("common.more"))
             .small()
             .dropdown_menu_with_anchor(gpui::Anchor::TopRight, move |menu, _, _| {
@@ -230,6 +238,20 @@ impl LibraryView {
                 menu.item(item(tr!("form.edit_book"), IconName::Pencil, |view, id, window, cx| {
                     view.edit_book(&id, window, cx);
                 }))
+                .separator()
+                .item(
+                    item(tr!("export.epub"), IconName::BookDown, |view, id, window, cx| {
+                        view.export(&id, Format::Epub, window, cx);
+                    })
+                    .disabled(unwritten),
+                )
+                .item(
+                    item(tr!("export.pdf"), IconName::Printer, |view, id, window, cx| {
+                        view.export(&id, Format::Pdf, window, cx);
+                    })
+                    .disabled(unwritten),
+                )
+                .separator()
                 .item(item(tr!("common.delete"), IconName::Trash, Self::delete_book))
             });
         let open = id.clone();

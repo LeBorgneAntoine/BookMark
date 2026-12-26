@@ -1,21 +1,9 @@
 //! Edits on Markdown text.
 
-use bookmark_core::{Error, Result, id::ImageId};
-
-/// Adds a block after existing text, separated by one blank line.
-pub fn append_block(content: &str, addition: &str) -> String {
-    let (content, addition) = (content.trim_end(), addition.trim());
-    match (content.is_empty(), addition.is_empty()) {
-        (true, _) => addition.to_owned(),
-        (_, true) => content.to_owned(),
-        _ => format!("{content}\n\n{addition}"),
-    }
-}
+pub use bookmark_core::passage::append_block;
+use bookmark_core::{Error, Result, id::ImageId, passage::occurrences};
 
 /// Replaces the only occurrence of `old`.
-///
-/// Models often straighten quotes and spaces when they copy text, so those
-/// differences are tolerated.
 pub fn replace_once(content: &str, old: &str, new: &str) -> Result<String> {
     let range = find_once(content, old.trim())?;
     Ok(format!("{}{}{}", &content[..range.start], new.trim(), &content[range.end..]))
@@ -31,7 +19,7 @@ pub fn insert_image(content: &str, image: &ImageId, caption: &str, anchor: Optio
     let position = anchor
         .map(str::trim)
         .filter(|a| !a.is_empty())
-        .and_then(|a| find_all(content, a).into_iter().next())
+        .and_then(|a| occurrences(content, a).into_iter().next())
         .and_then(|range| content[range.end..].find("\n\n").map(|end| range.end + end));
     match position {
         Some(at) => format!("{}\n\n{markup}{}", &content[..at], &content[at..]),
@@ -43,10 +31,7 @@ fn find_once(content: &str, needle: &str) -> Result<std::ops::Range<usize>> {
     if needle.is_empty() {
         return Err(Error::Invalid("old_text is empty".into()));
     }
-    let mut matches: Vec<_> = content.match_indices(needle).map(|(i, m)| i..i + m.len()).collect();
-    if matches.is_empty() {
-        matches = find_all(content, needle);
-    }
+    let mut matches = occurrences(content, needle);
     match matches.len() {
         1 => Ok(matches.remove(0)),
         0 => Err(Error::Invalid(
@@ -56,33 +41,6 @@ fn find_once(content: &str, needle: &str) -> Result<std::ops::Range<usize>> {
         n => Err(Error::Invalid(format!(
             "old_text appears {n} times. Include more of the surrounding text."
         ))),
-    }
-}
-
-/// Occurrences that match once quotes, dashes and spaces are normalised.
-fn find_all(content: &str, needle: &str) -> Vec<std::ops::Range<usize>> {
-    let haystack: Vec<(usize, char)> =
-        content.char_indices().map(|(i, c)| (i, normalize(c))).collect();
-    let needle: Vec<char> = needle.chars().map(normalize).collect();
-    if needle.is_empty() || needle.len() > haystack.len() {
-        return Vec::new();
-    }
-    (0..=haystack.len() - needle.len())
-        .filter(|&i| haystack[i..i + needle.len()].iter().map(|(_, c)| c).eq(needle.iter()))
-        .map(|i| {
-            let end = haystack.get(i + needle.len()).map_or(content.len(), |(at, _)| *at);
-            haystack[i].0..end
-        })
-        .collect()
-}
-
-fn normalize(c: char) -> char {
-    match c {
-        '\u{2018}' | '\u{2019}' | '\u{02BC}' => '\'',
-        '\u{201C}' | '\u{201D}' => '"',
-        '\u{2013}' | '\u{2014}' => '-',
-        '\u{00A0}' | '\u{202F}' | '\n' => ' ',
-        c => c,
     }
 }
 

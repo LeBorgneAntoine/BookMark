@@ -139,6 +139,11 @@ book:
   shorten: Shorten
   illustrate: Illustrate
   ask: Ask
+export:
+  epub: Export for e-readers (EPUB)…
+  pdf: Export to print (PDF)…
+  done: The book was exported.
+  show: Show in folder
 cover:
   generate: Create a cover with AI
   import: Choose a picture…
@@ -154,14 +159,22 @@ page:
 closing:
   title: What happens next?
   note: The story stops here for now.
+  choose: "Choose a direction, or write your own."
+  offer: Choose what happens
+  offer_hint: The AI offers three directions
+  offering: Looking for three ways to go on…
+  decide: Let the AI decide
+  others: Other directions
   continue: Continue the story
-  continue_hint: The AI writes what comes next
+  continue_hint: The AI decides what comes next
   end: End it here
   end_hint: The AI writes the ending
   finish: This is already the end
   reopen: Reopen the story
   writing: What comes next is being written…
   writing_end: The ending is being written…
+  go_auto: Auto story
+  auto: The next pages are being written…
 prompt:
   label: Tell the AI what to write
   placeholder: Tell the story you want… the AI writes it
@@ -179,7 +192,47 @@ prompt:
   begin: "Begin this book: a title, the characters, the first pages and a cover."
   cover: Create a cover for this book.
   continue: "Continue the story: write the next chapter, the one already planned if it has no text yet. Decide yourself what happens."
+  offer: "Offer me three directions for what happens after the last chapter."
+  offer_others: "Offer me three other directions for what happens after the last chapter, unlike these: %{titles}."
+  follow: "Continue the story in this direction: “%{title}”. %{text}\n\nWrite the next chapter. If one is already planned without a text, use it, and change its title and summary when they no longer fit. Decide everything else yourself."
   end: "Write the ending of this story, in the next chapter: the one already planned if it has no text yet. Answer the question the book asked at its beginning, and decide yourself how. The book prints “The End” by itself."
+  reread: "Reread this chapter as a second reader."
+  auto: "Let the story go on by itself while I read."
+auto:
+  title: Auto story
+  hint: "The story keeps writing itself, about five pages ahead of you, and waits when you stop reading."
+  started: "The story goes on by itself, a few pages ahead of you. Tell me what you would like to happen whenever you want."
+  placeholder: What would you like to happen? The next pages will follow
+  wished: The next pages to be written will follow your wish
+  writing: Writing…
+  one_ahead: 1 page ahead
+  ahead: "%{count} pages ahead"
+  paused: Paused
+  interrupted: The story is paused.
+  resume: Go on
+  end: Bring the story to its end
+  ending: The story will end in the next pages to be written
+  stop: Stop the auto story
+remarks:
+  title: Second reader
+  one: 1 remark
+  many: "%{count} remarks"
+  contradiction: Contradiction
+  repetition: Repetition
+  flat: Flat passage
+  unclear: Hard to follow
+  show: Show the passage
+  accept: Accept
+  refuse: Refuse
+  refuse_all: Refuse all
+  remove: Remove this passage.
+  accepted: The chapter was corrected.
+  take_back: Take back
+  reread: Reread this chapter
+  empty: No remarks
+  empty_hint: "A second reader looks for contradictions, repetitions and flat passages in each new chapter. You accept or refuse what it suggests."
+  fine: Nothing to change
+  fine_hint: The second reader has no remark on this chapter.
 talk:
   sources: Sources
   title: Conversation
@@ -279,6 +332,8 @@ ai:
   key_left: "The key works. %{used} spent so far, %{left} left."
   models: Models
   text_model: Writer
+  reader_model: Second reader
+  same_model: Same model as the writer
   image_model: Illustrator
   loading_models: Loading the list of models…
   no_models: The list of models could not be loaded.
@@ -306,6 +361,10 @@ ai:
   very_long: Very long
   steps: Steps per request
   steps_hint: "Reading, writing and drawing each take one step."
+  directions: Offer directions after each chapter
+  directions_hint: "Three ways the story could go on, on the last page. This is one more step per chapter, paid like the others."
+  second_reader: Reread each chapter
+  second_reader_hint: "A second reader suggests corrections, which you accept or refuse. This is one more step per chapter, and a cheap model is enough for it."
   web: Look things up on the web
   web_hint: "The AI searches when the story needs a real fact, and shows its sources. A search costs one or two cents with most models."
   memory: Remembered messages
@@ -401,6 +460,9 @@ tools:
   create_cover: Drawing the cover
   load_skill: Learning a skill
   search_web: Searching the web
+  offer_directions: Looking for directions
+  report_remarks: Rereading the chapter
+  continue_story: Writing the next pages
 skills:
   start-book: Begin a book
   create-character: Create a character
@@ -408,6 +470,9 @@ skills:
   plot-twist: Build a plot twist
   write-dialogue: Write a dialogue
   end-story: End the story
+  offer-directions: Offer directions
+  second-reader: Reread a chapter
+  auto-story: Auto story
   write-other-forms: "Tales, poems, plays and letters"
   polish-prose: Polish the style
   write-chapter: Write a chapter
@@ -422,6 +487,9 @@ skills:
     hook-readers: "Keeps the reader turning pages: stakes, open questions, pace and chapter endings."
     plot-twist: "Prepares a surprise nobody sees coming and everybody believes: clues, false trails, reveal."
     write-dialogue: "Makes characters talk like themselves, without saying what they really think."
+    offer-directions: "Finds three different ways to go on, without giving anything away."
+    second-reader: "Rereads a chapter with fresh eyes and suggests small corrections."
+    auto-story: "Writes the next pages of a story that goes on by itself."
     end-story: "Writes an ending that is earned, surprising and obvious afterwards."
     write-other-forms: "Short stories, tales for children, poems, plays, letters and diaries."
     polish-prose: "Hunts clichés, explanations and the habits that make a text sound artificial."

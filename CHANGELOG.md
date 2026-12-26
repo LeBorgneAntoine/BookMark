@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.3
+
+- Auto story: the story writes itself while you read, about five pages ahead of you, and waits when you stop. No more stop at the end of a chapter. Switch it on under the prompt, on the last page, or when you begin a book. Say what you would like to happen and the next pages follow; ask for the end and it comes in a few pages. If something goes wrong it pauses instead of trying again at your expense, and one click undoes everything it wrote
+- The text of a book begins on a right page, and your page stays in front of you when the table of contents grows
+- A second reader, if you want one, goes over each new chapter and looks for contradictions with your story, repetitions, flat passages and what is hard to follow. Its remarks wait behind the glasses at the top of the window: each shows the words, what to put in their place and why. Click one to see it on the page, then accept or refuse it. Nothing changes without you, and you can take back the last correction. It can also reread the chapter you are on at any time. Switch it on for every chapter, and give it a cheaper model, in Settings › Artificial intelligence
+- Take your book with you: “…” › Export saves it as an EPUB for e-readers and phones, or as a PDF with the very pages of the application, to print or to send. Both have the cover, the pictures and a table of contents you can click
+- You choose where the story goes: after each chapter, the last page offers three directions, without giving away any secret. Pick one and the AI writes it, ask for others, write your own in the prompt, or let the AI decide. In a book you already have, ask for them with “Choose what happens”. Switch it off in Settings › Artificial intelligence
+
 ## 0.2.2
 
 - The AI can look things up on the web when the story needs a real fact: a place, a period, a trade. Its sources appear under its answer and open in your browser. Switch it off in Settings › Artificial intelligence

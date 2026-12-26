@@ -7,12 +7,14 @@ use std::{cell::RefCell, collections::HashMap, ops::Range, sync::Arc};
 
 use bookmark_core::{
     Library,
+    book::{Book, Division},
     id::{BookId, ChapterId, ImageId},
 };
 use bookmark_typeset::{Block, Entry, Images, Opening, Page, PageStyle, RgbaImage, Typesetter};
 use gpui::SharedString;
 
 use super::closing::{Choice, Closing};
+use crate::{i18n::supported, tr};
 
 /// The spread of a closed book.
 pub const CLOSED: i32 = -1;
@@ -81,6 +83,41 @@ pub struct Manuscript {
     pub closing: Option<Closing>,
 }
 
+impl Manuscript {
+    /// `content` gives the text of a printed chapter, by position.
+    pub fn of(book: &Book, closing: Option<Closing>, content: impl Fn(usize) -> Arc<str>) -> Self {
+        let details = &book.details;
+        let language = supported(&details.language);
+        let chapters = book.printed_chapters().iter().enumerate();
+        Self {
+            closing,
+            title: details.title.clone(),
+            author: details.author.clone(),
+            genre: details.genre.clone(),
+            chapters: chapters
+                .map(|(index, chapter)| ManuscriptChapter {
+                    id: chapter.id.clone(),
+                    label: opening_label(details.division, language, index + 1),
+                    title: chapter.title.clone(),
+                    content: content(index),
+                })
+                .collect(),
+            invitation: tr!("page.invitation").into(),
+            contents_heading: tr!("page.contents", locale = language).into(),
+        }
+    }
+}
+
+/// "Chapter 3", in the language of the book. Empty for what only has a title.
+fn opening_label(division: Division, language: &str, number: usize) -> String {
+    match division {
+        Division::Chapter => tr!("page.chapter", locale = language, number = number).into(),
+        Division::Scene => tr!("page.scene", locale = language, number = number).into(),
+        Division::Letter => tr!("page.letter", locale = language, number = number).into(),
+        Division::Story | Division::Poem | Division::Entry => String::new(),
+    }
+}
+
 pub struct ManuscriptChapter {
     pub id: ChapterId,
     /// "Chapter 1", in the language of the book.
@@ -123,6 +160,28 @@ impl BookLayout {
     pub fn chapter_at(&self, spread: i32) -> Option<usize> {
         let right = usize::try_from(spread).ok()? * 2 + 1;
         self.starts.iter().rposition(|start| *start <= right)
+    }
+
+    /// Pages between what is on screen and the end of a chapter.
+    pub fn pages_after(&self, spread: i32, chapter: usize) -> usize {
+        let seen = usize::try_from(spread).map_or(0, |spread| spread * 2 + 1);
+        self.last_page(chapter).map_or(0, |last| last.saturating_sub(seen))
+    }
+
+    /// Where the text on `spread` is in a newer layout of the same book, when it moved
+    /// because pages were added or removed before it.
+    pub fn follow(&self, spread: i32, newer: &Self) -> i32 {
+        let Some(left) = usize::try_from(spread).ok().map(|spread| spread * 2) else {
+            return spread;
+        };
+        let found = [left, left + 1].into_iter().find_map(|page| {
+            let index = self.starts.iter().rposition(|start| *start <= page)?;
+            Some((page - self.starts[index], &self.chapters[index].id))
+        });
+        let moved = found.and_then(|(offset, chapter)| {
+            Some(spread_of(newer.first_page(newer.index_of(chapter)?)? + offset))
+        });
+        moved.unwrap_or(spread)
     }
 
     pub fn index_of(&self, chapter: &ChapterId) -> Option<usize> {
@@ -209,6 +268,11 @@ impl Composer {
             }
             let contents = typesetter.contents(style, &book.contents_heading, &entries);
             faces.extend(contents.into_iter().map(|page| Face::new(Kind::Contents, page)));
+            // The text begins on a right page, as in any book. It also keeps its side when
+            // the contents get longer.
+            if faces.len().is_multiple_of(2) {
+                faces.push(Face::empty(Kind::Blank));
+            }
         }
         let mut starts = Vec::with_capacity(chapters.len());
         let mut folio = 1;
@@ -342,6 +406,37 @@ mod tests {
     }
 
     #[test]
+    fn the_reader_keeps_their_page_when_the_book_grows() {
+        let (_folder, mut composer) = composer();
+        let mut typesetter = Typesetter::new();
+        let long = "The sea was grey and the lamp was out. ".repeat(160);
+        let mut book = manuscript(&[&long, "Short."]);
+        let before = composer.compose(&mut typesetter, &book, &PageStyle::default());
+        let second = before.first_page(1).unwrap();
+        assert_eq!(before.pages_after(spread_of(second), 1), 0);
+        assert_eq!(before.pages_after(CLOSED, 1), second);
+        // So many chapters that the contents take more pages.
+        book.chapters.extend(manuscript(&["More."; 60]).chapters);
+        let after = composer.compose(&mut typesetter, &book, &PageStyle::default());
+        assert!(after.first_page(0) > before.first_page(0));
+        for page in [before.first_page(0).unwrap(), second] {
+            let spread = spread_of(page);
+            let moved = before.follow(spread, &after);
+            for side in 0..2 {
+                let at = |layout: &BookLayout, spread: i32| {
+                    layout.faces[spread as usize * 2 + side].clone()
+                };
+                let face = at(&before, spread);
+                if matches!(face.kind, Kind::Chapter(_)) {
+                    assert!(face.is_same(&at(&after, moved)), "page {page}, side {side}");
+                }
+            }
+        }
+        assert_eq!(before.follow(CLOSED, &after), CLOSED);
+        assert_eq!(before.follow(0, &after), 0);
+    }
+
+    #[test]
     fn the_closing_page_follows_the_last_chapter() {
         let (_folder, mut composer) = composer();
         let mut book = manuscript(&["One.", "Two."]);
@@ -349,7 +444,7 @@ mod tests {
             heading: "What next?".into(),
             note: "".into(),
             framed: vec![(Choice::Continue, "Go on".into(), "More".into())],
-            aside: (Choice::Finish, "Done".into()),
+            asides: vec![(Choice::Finish, "Done".into())],
         });
         let layout = composer.compose(&mut Typesetter::new(), &book, &PageStyle::default());
         let closing = layout.last_page(1).unwrap() + 1;

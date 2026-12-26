@@ -22,6 +22,7 @@ BookMark is a Cargo workspace. Rules live in the middle, technology at the edges
 | `bookmark-openrouter` | `TextModel`, `ImageModel` and `WebSearch` over HTTP | Books, UI |
 | `bookmark-agent` | The loop between a model and its tools, the skills, the prompts | OpenRouter, files, UI |
 | `bookmark-typeset` | Markdown to paginated, hyphenated page images | Books, UI |
+| `bookmark-export` | A book as the bytes of an EPUB or a PDF. The one edge built on another, `bookmark-typeset` | Files, UI |
 | `bookmark-ui` | Colours, motion, controls, title bar, the 3D book. Reusable elsewhere | Books, AI |
 | `bookmark-update` | Finding, verifying and starting an update | Everything else |
 | `bookmark-app` | Views, translations and `services.rs`, the one place that chooses implementations | |
@@ -69,6 +70,16 @@ GPUI only draws upright rectangles, and paper bends in every direction. A turnin
 Between the library and the reader, the book is drawn above both views (`passage.rs`). It starts as the slices of the shelf, placed by `book::Standing`, and melts into the picture of the reader (`Stage::paint_travelling`) while it is closed and faces the reader, when both look alike. Its position is a spring, so it can turn back at any time.
 
 The page after the last one (`book/closing.rs`) asks whether the story goes on. Its choices are printed by the typesetter, so they turn with the page; `stage.rs` lays invisible buttons over them once the page lies still. Each choice is a run with a skill, or changes `Book::finished`. A finished book ends with its last written chapter: those planned after it are kept but not printed.
+
+Once a chapter is written, the run asks for three directions (`agent/crossroads.rs`): a step of its own, held to the tool `offer_directions`, because small models forget what comes after the main task. If it fails, the chapter stays a success. `Book::crossroads` keeps the directions with the book, so they are paid once; `Book::directions` stops showing them as soon as the story has moved on. Offering takes no checkpoint: there is nothing to undo.
+
+A story can also go on by itself (`Book::auto`). `book/auto.rs` in the application counts the pages laid out after those on screen, and starts a run with the skill `auto-story` whenever fewer than five are left, so a reader who stops also stops the expense. Each run writes one part (`agent/auto.rs`): one request, without tools or conversation, answered in plain prose that is printed from the first word, followed by tags for the summary, the memory and the writer's private notes. `core/auto.rs` decides what a part does, not the model: which chapter it goes to, whether it closes it, how many are left before the end. Only chapters begun this way are continued, so what the author wrote is never touched. The next run starts from the notes of the last one. A failure pauses the story until the author lets it go on.
+
+Pages may be added before the ones being read, when the contents get longer. `BookLayout::follow` finds the reader's page again, and the text always begins on a right page so that it keeps its side.
+
+With `AiSettings::second_reader`, a new chapter is also read again (`agent/review.rs`), before the directions are asked for. The reader has a short conversation of its own, with the story memory and the chapters so far, because a writer who sees its own reasoning finds its text good. It may use another model (`AiSettings::reader`) and has one tool, `report_remarks`. A failure is logged and the chapter stays a success, unless the author asked for the reading. A `Remark` keeps the exact words it is about and those to put in their place, never a position: `core/passage.rs` finds them again, and a remark whose words are gone is forgotten. Only `Library::accept_remark` changes the text. Refused remarks are kept, so that they are not made twice.
+
+`book/export.rs` gathers a book, without its planned chapters, and `bookmark-export` turns it into a file. The PDF is made of the same `Page`s as the screen: `Typesetter::print` hands their letters, rules and pictures to a `Sheet` instead of drawing them, so the text stays text. The EPUB only takes the Markdown blocks, because e-readers make their own pages. It all runs in the background with a typesetter of its own.
 
 In the application, `book/stage.rs` keeps the list of the sheets in the air: a quick reader has several, and they never cross.
 

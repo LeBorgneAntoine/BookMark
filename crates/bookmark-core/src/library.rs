@@ -3,16 +3,19 @@
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use crate::{
-    Result,
+    Error, Result,
+    auto::{AutoStory, ENDING_PARTS, WrittenPart},
     book::{
-        Book, BookDetails, BookSummary, COVER_PALETTES, Chapter, ChapterMeta, ImageMeta,
+        Book, BookDetails, BookSummary, COVER_PALETTES, Chapter, ChapterMeta, Direction, ImageMeta,
         count_words, valid_title,
     },
     context::{ContextData, ContextEntry},
     conversation::ConversationEntry,
-    id::{BookId, ChapterId, CheckpointId, ContextId, ImageId},
+    id::{BookId, ChapterId, CheckpointId, ContextId, ImageId, RemarkId},
     image::ImageFormat,
+    passage,
     ports::BookStore,
+    review::{Correction, Suggestion},
 };
 
 const MAX_CONVERSATION_ENTRIES: usize = 200;
@@ -75,6 +78,82 @@ impl Library {
         self.update(id, |book| {
             book.finished = finished;
             Ok(())
+        })
+    }
+
+    /// Offers the author ways to go on after the last written chapter.
+    pub fn offer_directions(&self, id: &BookId, directions: Vec<Direction>) -> Result<()> {
+        self.update(id, |book| book.offer(directions))
+    }
+
+    /// Forgets the directions that followed a chapter, because it does not end the same way
+    /// any more.
+    pub fn withdraw_directions(&self, id: &BookId, chapter: &ChapterId) -> Result<()> {
+        self.update(id, |book| {
+            book.crossroads.take_if(|crossroads| &crossroads.after == chapter);
+            Ok(())
+        })
+    }
+
+    // Auto story
+
+    /// Lets the story go on by itself, after what is written. Returns a checkpoint to undo
+    /// everything that follows.
+    pub fn start_auto(&self, id: &BookId) -> Result<CheckpointId> {
+        self.update(id, |book| {
+            let checkpoint = self.store.create_checkpoint(id)?;
+            book.finished = false;
+            book.auto = AutoStory { on: true, ..AutoStory::default() };
+            Ok(checkpoint)
+        })
+    }
+
+    pub fn stop_auto(&self, id: &BookId) -> Result<()> {
+        self.update(id, |book| {
+            book.auto = AutoStory::default();
+            Ok(())
+        })
+    }
+
+    /// Something the author would like to happen in the next pages.
+    pub fn wish(&self, id: &BookId, wish: &str) -> Result<()> {
+        self.update(id, |book| {
+            let wish = wish.trim();
+            if !wish.is_empty() {
+                book.auto.wishes.push(wish.to_owned());
+            }
+            Ok(())
+        })
+    }
+
+    /// Has a story that goes on by itself come to its end.
+    pub fn end_auto(&self, id: &BookId) -> Result<()> {
+        self.update(id, |book| {
+            book.auto.ending = book.auto.ending.or(Some(ENDING_PARTS));
+            Ok(())
+        })
+    }
+
+    /// Adds a part to the story, and prepares the next one. See [`Book::next_part`].
+    pub fn save_part(
+        &self,
+        book: &BookId,
+        chapter: &ChapterId,
+        part: &WrittenPart,
+        complete: bool,
+    ) -> Result<()> {
+        self.update(book, |b| {
+            // The place of this part depends on what the chapter was before it.
+            b.advance(chapter, part, complete);
+            let content = self.store.load_chapter(book, chapter)?;
+            let content = passage::append_block(&content, &part.text.replace("\r\n", "\n"));
+            let meta = b.chapter_mut(chapter)?;
+            meta.word_count = count_words(&content);
+            if !part.summary.trim().is_empty() {
+                meta.summary = part.summary.trim().to_owned();
+            }
+            b.crossroads = None;
+            self.store.save_chapter(book, chapter, &content)
         })
     }
 
@@ -141,6 +220,7 @@ impl Library {
             let meta = b.chapter_mut(chapter)?;
             let content = edit(&self.store.load_chapter(book, chapter)?)?.replace("\r\n", "\n");
             meta.word_count = count_words(&content);
+            b.settle_remarks(chapter, &content);
             self.store.save_chapter(book, chapter, &content)
         })
     }
@@ -155,8 +235,70 @@ impl Library {
             b.chapter(chapter)?;
             let checkpoint = self.store.create_checkpoint(book)?;
             b.chapters.retain(|c| &c.id != chapter);
+            b.remarks.retain(|remark| &remark.chapter != chapter);
             self.store.delete_chapter(book, chapter)?;
             Ok(checkpoint)
+        })
+    }
+
+    // Second reader
+
+    /// Keeps what a reader said about a chapter, in place of its earlier remarks. Returns how
+    /// many remarks there are.
+    pub fn review_chapter(
+        &self,
+        book: &BookId,
+        chapter: &ChapterId,
+        suggestions: Vec<Suggestion>,
+    ) -> Result<usize> {
+        self.update(book, |b| {
+            let content = self.store.load_chapter(book, chapter)?;
+            b.review(chapter, &content, suggestions)
+        })
+    }
+
+    /// Puts the proposed text in the chapter.
+    pub fn accept_remark(&self, book: &BookId, remark: &RemarkId) -> Result<Correction> {
+        let remark = self.store.load(book)?.remark(remark)?.clone();
+        let (mut before, mut after) = (String::new(), String::new());
+        self.edit_chapter(book, &remark.chapter, |current| {
+            let range = passage::only(current, &remark.quote)
+                .ok_or_else(|| Error::Invalid("the passage has changed".into()))?;
+            before = current.to_owned();
+            after = passage::replace(current, &range, &remark.replacement);
+            Ok(after.clone())
+        })?;
+        Ok(Correction { remark, before, after })
+    }
+
+    /// Undoes an accepted remark, which waits for an answer again. Refused once the chapter
+    /// has changed.
+    pub fn take_back(&self, book: &BookId, correction: &Correction) -> Result<()> {
+        let chapter = &correction.remark.chapter;
+        self.edit_chapter(book, chapter, |current| {
+            if current == correction.after {
+                Ok(correction.before.clone())
+            } else {
+                Err(Error::Invalid("the chapter has changed".into()))
+            }
+        })?;
+        self.update(book, |b| {
+            b.remarks.push(correction.remark.clone());
+            b.sort_remarks(&correction.before);
+            Ok(())
+        })
+    }
+
+    /// Leaves the text as it is, for one remark or for all of them.
+    pub fn refuse_remarks(&self, book: &BookId, remark: Option<&RemarkId>) -> Result<()> {
+        self.update(book, |b| {
+            if let Some(id) = remark {
+                b.remark(id)?;
+            }
+            for other in &mut b.remarks {
+                other.refused |= remark.is_none_or(|id| &other.id == id);
+            }
+            Ok(())
         })
     }
 
@@ -275,7 +417,7 @@ impl Library {
     /// Restores a checkpoint and returns one of the state it replaced.
     pub fn restore(&self, book: &BookId, checkpoint: &CheckpointId) -> Result<CheckpointId> {
         let _guard = self.guard();
-        let images = self.store.load(book)?.images;
+        let Book { images, auto, .. } = self.store.load(book)?;
         let previous = self.store.create_checkpoint(book)?;
         self.store.restore_checkpoint(book, checkpoint)?;
         // Image files are never part of a checkpoint, so keep every known image.
@@ -285,6 +427,8 @@ impl Library {
                 restored.images.push(image);
             }
         }
+        // Undoing something else must not start it again.
+        restored.auto.on &= auto.on;
         restored.touch();
         self.store.save(&restored)?;
         // What has been undone is no longer offered to be undone.

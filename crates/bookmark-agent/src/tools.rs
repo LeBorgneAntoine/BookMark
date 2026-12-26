@@ -4,6 +4,7 @@
 
 mod chapters;
 mod context;
+mod directions;
 mod images;
 mod search;
 mod skill;
@@ -15,7 +16,7 @@ use bookmark_core::{
     Error, Library, Result,
     ai::{ImageModel, Source, ToolSpec, Usage, WebSearch},
     book::{Book, ChapterMeta},
-    id::{BookId, CheckpointId},
+    id::{BookId, ChapterId, CheckpointId},
     ports::ExpenseStore,
     settings::AiSettings,
     spending::Expense,
@@ -29,6 +30,7 @@ pub const WRITE_CHAPTER: &str = "write_chapter";
 pub const APPEND_TO_CHAPTER: &str = "append_to_chapter";
 pub const CREATE_COVER: &str = "create_cover";
 pub const SEARCH_WEB: &str = "search_web";
+pub const OFFER_DIRECTIONS: &str = "offer_directions";
 
 #[async_trait]
 pub trait Tool: Send + Sync {
@@ -59,6 +61,8 @@ pub struct Ledger {
     checkpoint: Mutex<Option<CheckpointId>>,
     cost: Mutex<f64>,
     searches: Mutex<Searches>,
+    /// Chapters that got a new text, the latest last.
+    written: Mutex<Vec<ChapterId>>,
 }
 
 #[derive(Default)]
@@ -100,6 +104,16 @@ impl Ledger {
     /// Pages found on the web, once each.
     pub fn sources(&self) -> Vec<Source> {
         self.searches().sources.clone()
+    }
+
+    pub(crate) fn add_written(&self, chapter: &ChapterId) {
+        let mut written = self.written.lock().unwrap_or_else(PoisonError::into_inner);
+        written.retain(|other| other != chapter);
+        written.push(chapter.clone());
+    }
+
+    pub fn written(&self) -> Vec<ChapterId> {
+        self.written.lock().unwrap_or_else(PoisonError::into_inner).clone()
     }
 
     pub fn checkpoint(&self) -> Option<CheckpointId> {
@@ -161,6 +175,7 @@ pub fn all() -> Vec<Box<dyn Tool>> {
         Box::new(images::IllustrateChapter),
         Box::new(images::CreateCover),
         Box::new(search::SearchWeb),
+        Box::new(directions::OfferDirections),
     ]
 }
 
@@ -196,7 +211,8 @@ mod tests {
                 assert!(spec.parameters["properties"].get(name).is_some(), "{}.{name}", spec.name);
             }
         }
-        for known in [WRITE_CHAPTER, APPEND_TO_CHAPTER, CREATE_COVER, SEARCH_WEB] {
+        for known in [WRITE_CHAPTER, APPEND_TO_CHAPTER, CREATE_COVER, SEARCH_WEB, OFFER_DIRECTIONS]
+        {
             assert!(names.contains(known));
         }
     }

@@ -2,7 +2,9 @@
 
 use std::sync::{Arc, Mutex, PoisonError};
 
-use bookmark_agent::{APPEND_TO_CHAPTER, AgentEvent, Change, ProseMode, RunRequest, WRITE_CHAPTER};
+use bookmark_agent::{
+    APPEND_TO_CHAPTER, AgentEvent, Change, OFFER_DIRECTIONS, ProseMode, RunRequest, WRITE_CHAPTER,
+};
 use bookmark_core::{conversation::ActionRecord, id::ChapterId};
 use gpui::{Context, Task};
 use tokio_util::sync::CancellationToken;
@@ -69,8 +71,16 @@ impl Progress {
 
     /// Whether prose went into the book.
     pub fn has_written(&self) -> bool {
-        let writes = [WRITE_CHAPTER, APPEND_TO_CHAPTER];
-        self.actions.iter().any(|action| action.ok && writes.contains(&action.tool.as_str()))
+        self.has_used(&[WRITE_CHAPTER, APPEND_TO_CHAPTER])
+    }
+
+    /// Whether the author was given directions to choose from.
+    pub fn has_offered(&self) -> bool {
+        self.has_used(&[OFFER_DIRECTIONS])
+    }
+
+    fn has_used(&self, tools: &[&str]) -> bool {
+        self.actions.iter().any(|action| action.ok && tools.contains(&action.tool.as_str()))
     }
 
     pub fn apply(&mut self, event: AgentEvent) -> Reaction {

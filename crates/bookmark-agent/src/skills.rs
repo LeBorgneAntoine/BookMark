@@ -150,6 +150,7 @@ mod tests {
             .iter()
             .map(|skill| skill.name.clone())
             .chain(specs.iter().map(|spec| spec.name.to_owned()))
+            .chain([crate::review::REPORT_REMARKS.to_owned()])
             .collect();
         for skill in registry.iter() {
             for (index, name) in skill.instructions.split('`').enumerate() {

@@ -139,6 +139,11 @@ book:
   shorten: Raccourcir
   illustrate: Illustrer
   ask: Demander
+export:
+  epub: Exporter pour liseuse (EPUB)…
+  pdf: Exporter pour imprimer (PDF)…
+  done: Le livre a été exporté.
+  show: Afficher dans le dossier
 cover:
   generate: Créer une couverture avec l’IA
   import: Choisir une image…
@@ -154,14 +159,22 @@ page:
 closing:
   title: Et maintenant ?
   note: L’histoire s’arrête ici pour l’instant.
+  choose: "Choisissez une direction, ou écrivez la vôtre."
+  offer: Choisir la suite
+  offer_hint: L’IA propose trois directions
+  offering: Trois suites possibles se dessinent…
+  decide: Laisser l’IA décider
+  others: D’autres directions
   continue: Continuer l’histoire
-  continue_hint: L’IA écrit la suite
+  continue_hint: L’IA décide de la suite
   end: La terminer ici
   end_hint: L’IA écrit la fin
   finish: C’est déjà la fin
   reopen: Rouvrir l’histoire
   writing: La suite est en train de s’écrire…
   writing_end: La fin est en train de s’écrire…
+  go_auto: Histoire auto
+  auto: Les prochaines pages s’écrivent…
 prompt:
   label: Dites à l’IA quoi écrire
   placeholder: Racontez l’histoire que vous voulez… l’IA l’écrit
@@ -179,7 +192,47 @@ prompt:
   begin: "Commence ce livre : un titre, les personnages, les premières pages et une couverture."
   cover: Crée une couverture pour ce livre.
   continue: "Continue l’histoire : écris le chapitre suivant, celui déjà prévu s’il n’a pas encore de texte. Décide toi-même de ce qui arrive."
+  offer: "Propose-moi trois directions pour ce qui se passe après le dernier chapitre."
+  offer_others: "Propose-moi trois autres directions pour ce qui se passe après le dernier chapitre, différentes de celles-ci : %{titles}."
+  follow: "Continue l’histoire dans cette direction : « %{title} ». %{text}\n\nÉcris le chapitre suivant. S’il y en a déjà un de prévu sans texte, utilise-le, et change son titre et son résumé s’ils ne conviennent plus. Décide toi-même de tout le reste."
   end: "Écris la fin de cette histoire, dans le chapitre suivant : celui déjà prévu s’il n’a pas encore de texte. Réponds à la question que le livre posait au début, et décide toi-même comment. Le livre imprime « Fin » tout seul."
+  reread: "Relis ce chapitre en second lecteur."
+  auto: "Laisse l’histoire continuer toute seule pendant que je lis."
+auto:
+  title: Histoire auto
+  hint: "L’histoire s’écrit toute seule, environ cinq pages devant vous, et attend quand vous arrêtez de lire."
+  started: "L’histoire continue toute seule, quelques pages devant vous. Dites-moi quand vous voulez ce que vous aimeriez voir arriver."
+  placeholder: "Qu’aimeriez-vous voir arriver ? Les prochaines pages suivront"
+  wished: Les prochaines pages à écrire suivront votre souhait
+  writing: Écriture…
+  one_ahead: 1 page d’avance
+  ahead: "%{count} pages d’avance"
+  paused: En pause
+  interrupted: L’histoire est en pause.
+  resume: Continuer
+  end: Amener l’histoire à sa fin
+  ending: L’histoire se terminera dans les prochaines pages à écrire
+  stop: Arrêter l’histoire auto
+remarks:
+  title: Second lecteur
+  one: 1 remarque
+  many: "%{count} remarques"
+  contradiction: Contradiction
+  repetition: Répétition
+  flat: Passage plat
+  unclear: Difficile à suivre
+  show: Montrer le passage
+  accept: Accepter
+  refuse: Refuser
+  refuse_all: Tout refuser
+  remove: Supprimer ce passage.
+  accepted: Le chapitre a été corrigé.
+  take_back: Revenir en arrière
+  reread: Relire ce chapitre
+  empty: Aucune remarque
+  empty_hint: "Un second lecteur cherche les contradictions, les répétitions et les passages plats de chaque nouveau chapitre. Vous acceptez ou refusez ce qu’il propose."
+  fine: Rien à changer
+  fine_hint: Le second lecteur n’a aucune remarque sur ce chapitre.
 talk:
   sources: Sources
   title: Conversation
@@ -279,6 +332,8 @@ ai:
   key_left: "La clé fonctionne. %{used} dépensés jusqu’ici, il reste %{left}."
   models: Modèles
   text_model: Écrivain
+  reader_model: Second lecteur
+  same_model: Le même modèle que l’écrivain
   image_model: Illustrateur
   loading_models: Chargement de la liste des modèles…
   no_models: La liste des modèles n’a pas pu être chargée.
@@ -306,6 +361,10 @@ ai:
   very_long: Très longue
   steps: Étapes par demande
   steps_hint: "Lire, écrire et dessiner prennent chacun une étape."
+  directions: Proposer des directions après chaque chapitre
+  directions_hint: "Trois suites possibles, sur la dernière page. C’est une étape de plus par chapitre, payée comme les autres."
+  second_reader: Relire chaque chapitre
+  second_reader_hint: "Un second lecteur propose des corrections, que vous acceptez ou refusez. C’est une étape de plus par chapitre, et un modèle bon marché suffit."
   web: Chercher sur le web
   web_hint: "L’IA cherche quand l’histoire a besoin d’un fait réel, et montre ses sources. Une recherche coûte un ou deux centimes avec la plupart des modèles."
   memory: Messages retenus
@@ -400,6 +459,9 @@ tools:
   illustrate_chapter: Dessin d’une illustration
   create_cover: Dessin de la couverture
   load_skill: Apprentissage d’une compétence
+  offer_directions: Recherche de directions
+  report_remarks: Relecture du chapitre
+  continue_story: Écriture des prochaines pages
   search_web: Recherche sur le web
 skills:
   start-book: Commencer un livre
@@ -407,6 +469,9 @@ skills:
   hook-readers: Captiver le lecteur
   plot-twist: Préparer un rebondissement
   write-dialogue: Écrire un dialogue
+  offer-directions: Proposer des directions
+  second-reader: Relire un chapitre
+  auto-story: Histoire auto
   end-story: Conclure l’histoire
   write-other-forms: "Contes, poèmes, théâtre et lettres"
   polish-prose: Polir le style
@@ -422,6 +487,9 @@ skills:
     hook-readers: "Donne envie de tourner la page : enjeux, questions ouvertes, rythme et fins de chapitre."
     plot-twist: "Prépare une surprise que personne ne voit venir et que tout le monde croit : indices, fausses pistes, révélation."
     write-dialogue: "Fait parler chacun à sa façon, sans dire ce qu’il pense vraiment."
+    offer-directions: "Trouve trois suites différentes, sans rien dévoiler."
+    second-reader: "Relit un chapitre d’un œil neuf et propose de petites corrections."
+    auto-story: "Écrit les prochaines pages d’une histoire qui continue toute seule."
     end-story: "Écrit une fin méritée, surprenante et évidente après coup."
     write-other-forms: "Nouvelles, contes pour enfants, poèmes, théâtre, lettres et journaux intimes."
     polish-prose: "Chasse les clichés, les explications et les tics qui rendent un texte artificiel."

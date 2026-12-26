@@ -268,6 +268,7 @@ impl Shell {
         if let Some(book) = self.book.take() {
             book.update(cx, |book, cx| book.flush(window, cx));
             if book.read(cx).is_running() {
+                book.update(cx, |book, _| book.rest());
                 self.working.push(book);
             }
         }

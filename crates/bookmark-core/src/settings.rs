@@ -82,6 +82,12 @@ pub struct AiSettings {
     pub max_steps: u32,
     /// Lets the AI look things up on the web.
     pub web_search: bool,
+    /// Offers directions to choose from after each new chapter.
+    pub offer_directions: bool,
+    /// Has each new chapter read again, for remarks.
+    pub second_reader: bool,
+    /// Empty to use the writer's.
+    pub reader_model: String,
     /// Past conversation entries sent with each request.
     pub history_length: u32,
     /// Standing instructions added to every request.
@@ -137,10 +143,23 @@ impl Default for AiSettings {
             max_output_tokens: 16_000,
             max_steps: 24,
             web_search: true,
+            offer_directions: true,
+            second_reader: false,
+            reader_model: String::new(),
             history_length: 12,
             instructions: String::new(),
             image_style: String::new(),
             disabled_skills: Vec::new(),
+        }
+    }
+}
+
+impl AiSettings {
+    /// The model that reads chapters again.
+    pub fn reader(&self) -> &str {
+        match self.reader_model.trim() {
+            "" => &self.text_model,
+            model => model,
         }
     }
 }

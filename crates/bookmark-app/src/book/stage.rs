@@ -94,6 +94,22 @@ pub struct Selection {
     pub range: Range<usize>,
 }
 
+/// A passage shown to the author, wherever it is once the pages are laid out.
+struct Mark {
+    chapter: ChapterId,
+    text: String,
+    found: Option<Selection>,
+}
+
+impl Mark {
+    fn find(&mut self, layout: &BookLayout) {
+        self.found = layout.index_of(&self.chapter).and_then(|chapter| {
+            let start = layout.chapters[chapter].source.find(&self.text)?;
+            Some(Selection { chapter, range: start..start + self.text.len() })
+        });
+    }
+}
+
 struct Texture {
     face: super::layout::Face,
     look: PageLook,
@@ -183,6 +199,7 @@ pub struct Stage {
     geometry: Option<Geometry>,
     gesture: Gesture,
     selection: Option<Selection>,
+    mark: Option<Mark>,
     editing: Option<Editing>,
     wanted: Option<Wanted>,
     /// Off, the pages can only be turned, wherever they are held.
@@ -235,6 +252,7 @@ impl Stage {
             geometry: None,
             gesture: Gesture::None,
             selection: None,
+            mark: None,
             editing: None,
             wanted: None,
             edit_mode: false,
@@ -295,9 +313,15 @@ impl Stage {
     }
 
     pub fn set_layout(&mut self, layout: Arc<BookLayout>, cx: &mut Context<Self>) {
+        let place = self.layout.follow(self.spread, &layout);
+        let moved = place != self.spread;
         self.layout = layout;
-        self.spread = self.layout.clamp(self.spread);
-        if self.turns.last().is_some_and(|turn| turn.high > self.layout.last_spread()) {
+        self.spread = self.layout.clamp(place);
+        if moved {
+            // Sheets in the air know the pages by their old numbers.
+            self.land_all(cx);
+            cx.emit(StageEvent::Moved);
+        } else if self.turns.last().is_some_and(|turn| turn.high > self.layout.last_spread()) {
             self.land_all(cx);
         }
         let stale = self.selection.as_ref().is_some_and(|selection| {
@@ -308,6 +332,9 @@ impl Stage {
         });
         if stale {
             self.clear_selection(cx);
+        }
+        if let Some(mark) = &mut self.mark {
+            mark.find(&self.layout);
         }
         self.draw_pages(cx);
         cx.notify();
@@ -445,6 +472,27 @@ impl Stage {
         if self.selection.take().is_some() {
             cx.emit(StageEvent::SelectionChanged);
             cx.notify();
+        }
+    }
+
+    /// Shows a passage of a chapter on the pages, or no passage any more.
+    pub fn set_mark(&mut self, passage: Option<(ChapterId, String)>, cx: &mut Context<Self>) {
+        self.mark = passage.map(|(chapter, text)| Mark { chapter, text, found: None });
+        if let Some(mark) = &mut self.mark {
+            mark.find(&self.layout);
+        }
+        cx.notify();
+    }
+
+    /// Turns to the marked passage.
+    pub fn go_to_mark(&mut self, cx: &mut Context<Self>) {
+        let Some(found) = self.mark.as_ref().and_then(|mark| mark.found.as_ref()) else { return };
+        let page = self.layout.faces.iter().position(|face| {
+            face.kind == Kind::Chapter(found.chapter)
+                && face.page.as_ref().is_some_and(|page| !page.areas(&found.range).is_empty())
+        });
+        if let Some(page) = page {
+            self.go(spread_of(page), cx);
         }
     }
 
@@ -1205,7 +1253,11 @@ impl Stage {
         paint_page(window, bounds, image, paper);
         book.paint_block(window);
         if self.turns.is_empty() {
-            self.paint_selection(window, look);
+            let light = color(look.ink).l > 0.5;
+            let tint = |h, s| Hsla { h, s, l: if light { 0.6 } else { 0.5 }, a: 0.26 };
+            let mark = self.mark.as_ref().and_then(|mark| mark.found.as_ref());
+            self.paint_passage(mark, tint(0.12, 0.9), window);
+            self.paint_passage(self.selection.as_ref(), tint(0.58, 0.75), window);
         }
 
         let print = |page: usize| match self.textures.get(&page) {
@@ -1246,12 +1298,10 @@ impl Stage {
         }
     }
 
-    fn paint_selection(&self, window: &mut Window, look: PageLook) {
-        let (Some(selection), Ok(spread)) = (&self.selection, usize::try_from(self.spread)) else {
+    fn paint_passage(&self, passage: Option<&Selection>, tint: Hsla, window: &mut Window) {
+        let (Some(selection), Ok(spread)) = (passage, usize::try_from(self.spread)) else {
             return;
         };
-        let ink = color(look.ink);
-        let tint = Hsla { h: 0.58, s: 0.75, l: if ink.l > 0.5 { 0.6 } else { 0.5 }, a: 0.26 };
         for index in [2 * spread, 2 * spread + 1] {
             let Some(face) = self.layout.faces.get(index) else { continue };
             if face.kind != Kind::Chapter(selection.chapter) {

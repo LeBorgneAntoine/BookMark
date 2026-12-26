@@ -17,6 +17,7 @@ path = "src/main.rs"
 [dependencies]
 bookmark-agent.workspace = true
 bookmark-core.workspace = true
+bookmark-export.workspace = true
 bookmark-openrouter.workspace = true
 bookmark-storage.workspace = true
 bookmark-typeset.workspace = true

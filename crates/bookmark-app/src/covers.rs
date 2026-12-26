@@ -104,6 +104,7 @@ impl Covers {
                     author: &look.author,
                     palette: look.cover.palette,
                     picture: picture.as_ref(),
+                    bound: true,
                 };
                 texture(typesetter.cover(&cover, look.width as f32 / PAGE_WIDTH))
             }

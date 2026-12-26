@@ -5,8 +5,8 @@
 use std::{path::PathBuf, sync::Arc};
 
 use bookmark_typeset::{
-    BlockKind, Closing, Color, Cover, Entry, Images, Margins, NoImages, Opening, PAGE_WIDTH, Page,
-    PageLook, PageStyle, Place, RgbaImage, Side, Typesetter,
+    BlockKind, Closing, Color, Cover, Entry, GlyphRun, Images, Margins, NoImages, Opening,
+    PAGE_WIDTH, Page, PageLook, PageStyle, Place, Rect, RgbaImage, Sheet, Side, Typesetter, parse,
 };
 
 fn at(number: usize, folio: Option<&str>) -> Place<'_> {
@@ -37,6 +37,27 @@ impl Images for Picture {
         Some(Arc::new(RgbaImage::from_fn(600, 400, |x, y| {
             image::Rgba([(x / 3) as u8, (y / 2) as u8, 120, 255])
         })))
+    }
+}
+
+/// Collects the words of a page as a PDF would.
+#[derive(Default)]
+struct Words {
+    text: String,
+    runs: usize,
+    pictures: usize,
+}
+
+impl Sheet for Words {
+    fn text(&mut self, run: &GlyphRun<'_>) {
+        self.runs += 1;
+        for glyph in &run.glyphs {
+            self.text.push_str(&run.text[glyph.text.clone()]);
+        }
+    }
+    fn rule(&mut self, _: Rect) {}
+    fn picture(&mut self, _: &str, _: Rect) {
+        self.pictures += 1;
     }
 }
 
@@ -133,24 +154,46 @@ fn the_closing_page_offers_its_choices_one_below_the_other() {
             ("Continuer l’histoire", "L’IA écrit la suite"),
             ("La terminer ici", "L’IA écrit la fin"),
         ],
-        aside: "C’était déjà la fin",
+        asides: &["C’était déjà la fin"],
+    };
+    let long = "Ada compose le numéro écrit au dos de la photographie, une nuit de tempête, et \
+                quelqu’un décroche avant même la première sonnerie, puis attend sans dire un mot.";
+    let title = "Le frère que personne n’attendait revient par le dernier bac";
+    let directions = Closing {
+        heading: "Et maintenant ?",
+        note: "Choisissez une direction, ou écrivez la vôtre ci-dessous.",
+        choices: &[(title, long), ("Le gant sur la chaise", long), (title, long)],
+        asides: &[
+            "Laisser l’IA décider",
+            "D’autres directions",
+            "La terminer ici",
+            "C’est déjà la fin",
+        ],
     };
     for style in [
         french(),
         PageStyle { margins: Margins::Wide, font_size: 22.0, line_height: 1.9, ..french() },
     ] {
         let area = style.text_area(Side::Left);
-        let page = typesetter.closing_page(&style, &closing);
-        let areas: Vec<_> = (0..3).map(|entry| page.entry_area(entry).unwrap()).collect();
-        assert!(page.entry_area(3).is_none());
-        for (entry, rect) in areas.iter().enumerate() {
-            assert!(rect.x >= 0.0 && rect.x + rect.width <= area.width, "{rect:?}");
-            assert!(rect.y + rect.height <= area.height, "{rect:?} is below the page");
-            assert_eq!(page.entry_at(rect.y + rect.height / 2.0), Some(entry));
+        for (name, closing) in [("closing", &closing), ("directions", &directions)] {
+            let page = typesetter.closing_page(&style, closing);
+            let image = typesetter.render(Some(&page), &style, LOOK, at(9, None), 2.0, &NoImages);
+            write(&format!("{name}-{}", style.font_size), &image);
+            let count = closing.choices.len() + closing.asides.len();
+            let areas: Vec<_> = (0..count).map(|entry| page.entry_area(entry).unwrap()).collect();
+            assert!(page.entry_area(count).is_none());
+            for rect in &areas {
+                assert!(rect.x >= 0.0 && rect.x + rect.width <= area.width, "{rect:?}");
+                assert!(rect.y + rect.height <= area.height, "{rect:?} is below the page");
+            }
+            for (index, a) in areas.iter().enumerate() {
+                for b in &areas[index + 1..] {
+                    let below = a.y + a.height <= b.y;
+                    let beside = a.x + a.width <= b.x;
+                    assert!(below || beside, "{a:?} and {b:?} overlap");
+                }
+            }
         }
-        assert!(areas.windows(2).all(|pair| pair[0].y + pair[0].height < pair[1].y));
-        let image = typesetter.render(Some(&page), &style, LOOK, at(9, None), 2.0, &NoImages);
-        write(&format!("closing-{}", style.font_size), &image);
     }
 }
 
@@ -168,6 +211,41 @@ fn long_words_and_other_scripts_do_not_overflow() {
     for rect in pages.iter().flat_map(|page| page.areas(&(0..source.len()))) {
         assert!(rect.width <= width + 1.0, "{rect:?}");
     }
+}
+
+#[test]
+fn printed_pages_keep_every_word() {
+    // Neither spaces nor hyphens: both depend on where lines end.
+    let bare = |text: &str| -> String {
+        text.chars().filter(|c| !c.is_whitespace() && *c != '-').collect()
+    };
+    let mut typesetter = Typesetter::new();
+    let source = format!("{}\n\n![La lampe](image:x)\n\nFin.", prose());
+    let style = french();
+    let (blocks, pages) = typesetter.chapter(&style, &opening(), &source, &Picture);
+    assert_eq!(blocks, parse(&source));
+    let mut words = Words::default();
+    for (index, page) in pages.iter().enumerate() {
+        typesetter.print(page, &style, at(index, None), &mut words);
+    }
+    let mut expected = String::from("CHAPITRE 1 La lampe");
+    for block in &blocks {
+        match &block.kind {
+            BlockKind::Paragraph(text) | BlockKind::Heading(text) | BlockKind::Quote(text) => {
+                expected.push_str(&text.plain);
+            }
+            BlockKind::Break => expected.push_str("***"),
+            BlockKind::Image { caption, .. } => expected.push_str(caption),
+        }
+    }
+    assert_eq!(bare(&words.text), bare(&expected));
+    assert_eq!(words.pictures, 1);
+
+    let entries = [Entry { title: "La lampe".into(), page: "12".into() }];
+    let contents = typesetter.contents(&style, "Table", &entries);
+    let mut words = Words::default();
+    typesetter.print(&contents[0], &style, at(3, Some("7")), &mut words);
+    assert_eq!(bare(&words.text), "TableLalampe127");
 }
 
 #[test]
@@ -222,7 +300,7 @@ fn draws_covers() {
         ("cover-light", "Une très longue histoire de marins et de tempêtes oubliées", 7, None),
         ("cover-picture", "La lampe", 0, Some(&*picture)),
     ] {
-        let cover = Cover { title, author: "Ada Morel", palette, picture };
+        let cover = Cover { title, author: "Ada Morel", palette, picture, bound: true };
         let image = typesetter.cover(&cover, 1.0);
         assert!(!is_blank(&image));
         write(name, &image);

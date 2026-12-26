@@ -11,7 +11,7 @@ use bookmark_core::{
 use bookmark_ui::{ActiveTokens as _, Bar, Bars, IconName, Row, Section, figure, meter};
 use gpui::{
     AnyElement, AppContext as _, Context, IntoElement, ParentElement as _, SharedString,
-    Styled as _, Window, div, px, rems,
+    Styled as _, Window, div, prelude::FluentBuilder as _, px, rems,
 };
 use gpui_component::{Icon, Sizable as _, button::Button, h_flex, v_flex};
 use jiff::{Zoned, civil::Date};
@@ -268,9 +268,9 @@ impl SettingsView {
 
     fn current_prices(&self, cx: &mut Context<Self>) -> Section {
         let ai = &settings(cx).ai;
-        let row = |job: SharedString, key: &'static str, id: &String| {
+        let row = |job: SharedString, key: &'static str, id: &str| {
             let model = self.known_model(id);
-            let name = model.map_or(id, |model| &model.name).clone();
+            let name = model.map_or(id, |model| &model.name);
             let mut hint = model.map_or_else(
                 || super::ai::missing_price(&self.text_models),
                 |model| prices::sentence(model.price),
@@ -290,6 +290,9 @@ impl SettingsView {
         };
         Section::new(tr!("spending.prices"))
             .child(row(tr!("ai.text_model"), "text-model-page", &ai.text_model))
+            .when(ai.second_reader && ai.reader() != ai.text_model, |this| {
+                this.child(row(tr!("ai.reader_model"), "reader-model-page", ai.reader()))
+            })
             .child(row(tr!("ai.image_model"), "image-model-page", &ai.image_model))
     }
 

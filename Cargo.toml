@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/*"]
 
 [workspace.package]
-version = "0.2.2"
+version = "0.2.3"
 edition = "2024"
 rust-version = "1.95"
 repository = "https://github.com/LeBorgneAntoine/BookMark"
@@ -17,6 +17,7 @@ bookmark-agent = { path = "crates/bookmark-agent" }
 bookmark-typeset = { path = "crates/bookmark-typeset" }
 bookmark-ui = { path = "crates/bookmark-ui" }
 bookmark-update = { path = "crates/bookmark-update" }
+bookmark-export = { path = "crates/bookmark-export" }
 
 gpui = "0.3"
 gpui_platform = "0.3"

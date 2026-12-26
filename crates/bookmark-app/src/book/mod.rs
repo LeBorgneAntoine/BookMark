@@ -1,14 +1,17 @@
 //! Reading and writing one book.
 
+mod auto;
 pub mod beginning;
 mod closing;
 mod contents;
 mod context;
 mod editing;
+mod export;
 pub mod forms;
 mod layout;
 mod manuscript;
 pub mod prompt;
+mod remarks;
 pub mod stage;
 mod talk;
 mod writer;
@@ -20,18 +23,21 @@ use std::{
     time::Duration,
 };
 
-use bookmark_agent::{AgentEvent, RunRequest, START_BOOK, SkillInfo};
+use bookmark_agent::{AgentEvent, REVIEW_SKILL, RunRequest, START_BOOK, SkillInfo};
 use bookmark_core::{
     Error, Library, Result,
-    book::{Book, BookSummary, ChapterMeta, Division},
+    book::{Book, BookSummary, ChapterMeta},
     context::ContextEntry,
     conversation::ConversationEntry,
     id::{BookId, ChapterId, CheckpointId},
+    review::Correction,
+    settings::AiSettings,
 };
 use bookmark_ui::{ActiveTokens as _, IconName, SidePanel, TopBar, icon_button, toggle_button};
 use gpui::{
     AppContext as _, Context, Entity, FocusHandle, Focusable, IntoElement, ParentElement as _,
-    PathPromptOptions, Render, SharedString, Styled as _, Subscription, Task, Window, div, px,
+    PathPromptOptions, Render, SharedString, Styled as _, Subscription, Task, Window, div,
+    prelude::FluentBuilder as _, px,
 };
 use gpui_component::{
     Disableable as _, Icon, h_flex,
@@ -40,19 +46,19 @@ use gpui_component::{
     v_flex,
 };
 
+pub use self::export::{Format, export};
 use self::{
     closing::{Choice, Closing},
     forms::{BookForm, ChapterForm, Saved},
-    layout::{Composer, Manuscript, ManuscriptChapter, spread_of},
+    layout::{Composer, Manuscript, spread_of},
     manuscript::ManuscriptEditor,
     stage::{PassageAction, Stage, StageEvent},
     writer::{Outcome, Progress, Reaction},
 };
 use crate::{
     dialogs::{inform, open_form, report},
-    i18n::supported,
     preferences::{Preferences, book_style, settings},
-    services::services,
+    services::{RunGuard, services},
     session,
     shell::{Destination, navigate},
     tr,
@@ -81,16 +87,6 @@ impl Loaded {
     }
 }
 
-/// "Chapter 3", in the language of the book. Empty for what only has a title.
-fn opening_label(division: Division, language: &str, number: usize) -> String {
-    match division {
-        Division::Chapter => tr!("page.chapter", locale = language, number = number).into(),
-        Division::Scene => tr!("page.scene", locale = language, number = number).into(),
-        Division::Letter => tr!("page.letter", locale = language, number = number).into(),
-        Division::Story | Division::Poem | Division::Entry => String::new(),
-    }
-}
-
 struct Run {
     progress: Progress,
     /// Spread the pages were last turned to, to stop following once the author leaves it.
@@ -99,7 +95,26 @@ struct Run {
     wrote: bool,
     /// What was chosen on the closing page, when the run comes from there.
     choice: Option<Choice>,
+    /// Whether directions are looked for once a chapter is written.
+    offers: bool,
+    /// The chapter to read again, when nothing else was asked for.
+    rereads: Option<ChapterId>,
+    /// Whether it writes the next pages of a story that goes on by itself.
+    ahead: bool,
     _task: Task<()>,
+}
+
+impl Run {
+    /// What the closing page says is being done. Once the text is there, all that is left
+    /// is to look for directions.
+    fn doing(&self) -> Option<Choice> {
+        match self.choice? {
+            Choice::Continue | Choice::Follow(_) if self.offers && self.progress.has_written() => {
+                Some(Choice::Offer)
+            }
+            choice => Some(choice),
+        }
+    }
 }
 
 pub struct BookView {
@@ -117,16 +132,30 @@ pub struct BookView {
     /// Whether the book is on its way from the shelf, and has to stay closed.
     travelling: bool,
     reloads: usize,
+    reloading: bool,
+    /// Whether another view took its place while an agent finishes its work.
+    away: bool,
+    /// Why a story that goes on by itself has stopped.
+    stalled: Option<Outcome>,
+    /// What to go back to once the next pages have stopped being written.
+    undoing: Option<CheckpointId>,
 
     contents_open: bool,
     /// Closed whenever a book is opened: it may tell what the reader does not know yet.
     context_open: bool,
     /// Whether the author chose to see it in spite of the warning. Asked again each time.
     context_revealed: bool,
+    remarks_open: bool,
+    /// The chapter a second reader was just asked to read, to say so if it has no remark.
+    reread: Option<ChapterId>,
+    /// The last remark accepted, to take it back.
+    correction: Option<Correction>,
     talk_open: bool,
     manuscript: Option<Entity<ManuscriptEditor>>,
 
     prompt: Entity<TextareaState>,
+    /// What the empty prompt says now.
+    placeholder: SharedString,
     /// Skill chosen by the author, or `None` to let the agent decide.
     skill: Option<String>,
     run: Option<Run>,
@@ -163,11 +192,7 @@ impl BookView {
                         _ => {}
                     }
                 }),
-                cx.observe_global_in::<Preferences>(window, |this, window, cx| {
-                    let placeholder = tr!("prompt.placeholder");
-                    this.prompt.update(cx, |prompt, cx| {
-                        prompt.set_placeholder(placeholder, window, cx);
-                    });
+                cx.observe_global::<Preferences>(|this, cx| {
                     this.compose(cx);
                     this.stage.update(cx, |stage, cx| stage.refresh(cx));
                 }),
@@ -176,6 +201,9 @@ impl BookView {
             skills: services.skills().infos(),
             context_open: false,
             context_revealed: false,
+            remarks_open: false,
+            reread: None,
+            correction: None,
             contents_open: false,
             talk_open: false,
             manuscript: None,
@@ -190,7 +218,12 @@ impl BookView {
             opened: false,
             travelling: false,
             reloads: 0,
+            reloading: false,
+            away: false,
+            stalled: None,
+            undoing: None,
             prompt,
+            placeholder: SharedString::default(),
             skill: None,
             run: None,
             failure: None,
@@ -223,8 +256,6 @@ impl BookView {
     // ---- Pages -----------------------------------------------------------------------
 
     fn manuscript_text(&self) -> Manuscript {
-        let details = &self.book.details;
-        let language = supported(&details.language);
         let draft = self.run.as_ref().and_then(|run| run.progress.draft.as_ref());
         // The text being written takes the place of the page that asked for it.
         let chapters = self.book.printed_chapters();
@@ -232,32 +263,18 @@ impl BookView {
         let closing = if draft.is_some_and(|draft| Some(&draft.chapter) == last) {
             None
         } else {
-            Closing::of(&self.book, self.run.as_ref().and_then(|run| run.choice))
+            let doing = self.run.as_ref().and_then(Run::doing);
+            let goes_on = self.book.auto.on && self.stalled.is_none();
+            Closing::of(&self.book, doing.or(goes_on.then_some(Choice::Auto)))
         };
-        Manuscript {
-            closing,
-            title: details.title.clone(),
-            author: details.author.clone(),
-            genre: details.genre.clone(),
-            chapters: chapters
-                .iter()
-                .enumerate()
-                .map(|(index, chapter)| {
-                    let saved = self.chapters.get(&chapter.id).cloned().unwrap_or_default();
-                    ManuscriptChapter {
-                        id: chapter.id.clone(),
-                        label: opening_label(details.division, language, index + 1),
-                        title: chapter.title.clone(),
-                        content: match draft.filter(|draft| draft.chapter == chapter.id) {
-                            Some(draft) => draft.over(&saved),
-                            None => saved,
-                        },
-                    }
-                })
-                .collect(),
-            invitation: tr!("page.invitation").into(),
-            contents_heading: tr!("page.contents", locale = language).into(),
-        }
+        Manuscript::of(&self.book, closing, |index| {
+            let id = &chapters[index].id;
+            let saved = self.chapters.get(id).cloned().unwrap_or_default();
+            match draft.filter(|draft| &draft.chapter == id) {
+                Some(draft) => draft.over(&saved),
+                None => saved,
+            }
+        })
     }
 
     /// Lays the book out on the press. Requests made meanwhile are merged into one.
@@ -280,7 +297,15 @@ impl BookView {
             let _ = this.update(cx, |this, cx| {
                 this.composing = false;
                 if let Some(layout) = layout {
+                    let before = this.stage.read(cx).spread();
                     this.stage.update(cx, |stage, cx| stage.set_layout(Arc::new(layout), cx));
+                    let after = this.stage.read(cx).spread();
+                    // The page being followed may have moved with the text before it.
+                    if let Some(run) = &mut this.run
+                        && run.followed == Some(before)
+                    {
+                        run.followed = Some(after);
+                    }
                     this.open_once(cx);
                     this.follow(cx);
                 }
@@ -288,6 +313,7 @@ impl BookView {
                     this.compose(cx);
                 } else {
                     this.stage.update(cx, |stage, cx| stage.set_outdated(false, cx));
+                    this.keep_ahead(cx);
                 }
                 cx.notify();
             });
@@ -301,13 +327,14 @@ impl BookView {
 
     /// The book comes from the shelf: it stays closed until [`Self::open`].
     pub fn arrive(&mut self, cx: &mut Context<Self>) {
+        self.away = false;
         (self.travelling, self.opened) = (true, false);
         self.stage.update(cx, |stage, cx| stage.arrive(cx));
     }
 
     /// The book is close enough to its place to open.
     pub fn open(&mut self, cx: &mut Context<Self>) {
-        self.travelling = false;
+        (self.travelling, self.away) = (false, false);
         // Otherwise it opens as soon as its pages are laid out.
         if !self.stage.read(cx).layout().faces.is_empty()
             && !std::mem::replace(&mut self.opened, true)
@@ -315,6 +342,11 @@ impl BookView {
             let place = session::place(&self.book.id, cx).unwrap_or(0).max(0);
             self.stage.update(cx, |stage, cx| stage.go(place, cx));
         }
+    }
+
+    /// The reader is gone: what is being done is finished, and nothing else begins.
+    pub fn rest(&mut self) {
+        self.away = true;
     }
 
     /// The book goes back to the shelf.
@@ -345,6 +377,10 @@ impl BookView {
     /// Turns to the text being written, unless the author went to read something else.
     fn follow(&mut self, cx: &mut Context<Self>) {
         if self.travelling || !settings(cx).book.follow_writing {
+            return;
+        }
+        if self.book.auto.on {
+            self.follow_beginning(cx);
             return;
         }
         let Some(run) = &mut self.run else { return };
@@ -389,6 +425,7 @@ impl BookView {
                 self.save_edit(chapter, source, range, text, window, cx);
             }
         }
+        self.keep_ahead(cx);
         cx.notify();
     }
 
@@ -436,6 +473,7 @@ impl BookView {
     /// Reads the book again. Only the latest request counts.
     pub fn reload(&mut self, cx: &mut Context<Self>) {
         self.reloads += 1;
+        self.reloading = true;
         let number = self.reloads;
         let services = services(cx);
         let id = self.book.id.clone();
@@ -446,6 +484,7 @@ impl BookView {
                 if this.reloads != number {
                     return;
                 }
+                this.reloading = false;
                 match loaded {
                     Ok(loaded) => this.show(loaded, cx),
                     Err(error) => tracing::error!(%error, "the book could not be read again"),
@@ -489,7 +528,11 @@ impl BookView {
 
     /// Does what the author chose on the closing page.
     fn choose(&mut self, choice: Choice, window: &mut Window, cx: &mut Context<Self>) {
-        let Some((prompt, skill)) = choice.request(self.book.details.division) else {
+        if choice == Choice::Auto {
+            self.go_auto(window, cx);
+            return;
+        }
+        let Some((prompt, skill)) = choice.request(&self.book) else {
             self.set_finished(choice == Choice::Finish, window, cx);
             return;
         };
@@ -497,6 +540,8 @@ impl BookView {
             if let Some(run) = &mut self.run {
                 run.choice = Some(choice);
             }
+            // Directions appear on the page, which the conversation would hide.
+            self.talk_open &= choice != Choice::Offer;
             self.compose(cx);
         }
     }
@@ -516,10 +561,18 @@ impl BookView {
 
     fn send(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let text = self.prompt.read(cx).value().trim().to_owned();
-        if text.is_empty() || self.run.is_some() {
+        if text.is_empty() || self.is_answering() {
             return;
         }
-        if self.start(text, self.skill.clone(), window, cx) {
+        // A story that goes on by itself is told what should happen, not what to do.
+        let is_wish =
+            self.book.auto.on && self.skill.is_none() && self.stage.read(cx).selection().is_none();
+        let accepted = if is_wish {
+            self.wish(&text, window, cx)
+        } else {
+            self.start(text, self.skill.clone(), window, cx)
+        };
+        if accepted {
             self.skill = None;
             self.prompt.update(cx, |prompt, cx| prompt.set_value("", window, cx));
         }
@@ -564,31 +617,50 @@ impl BookView {
         let chapter = selected.as_ref().map(|s| s.chapter).or_else(|| self.current_chapter(cx));
         let request = RunRequest {
             book: self.book.id.clone(),
-            prompt: prompt.clone(),
+            prompt,
             chapter: chapter.and_then(|index| Some(self.book.chapters.get(index)?.id.clone())),
             surroundings: self.stage.read(cx).surroundings(),
             selection: self.stage.read(cx).selected_text().map(str::to_owned),
             skill,
         };
-        let ai = settings(cx).ai.clone();
+        let mut ai = settings(cx).ai.clone();
+        // Nobody stops at a crossroads while the story goes on by itself.
+        ai.offer_directions &= !self.book.auto.on;
+        self.launch(guard, request, ai, cx);
+        self.failure = None;
+        self.reply = false;
+        self.talk_open = true;
+        self.talk_scroll.scroll_to_bottom();
+        self.stage.update(cx, |stage, cx| stage.clear_selection(cx));
+        cx.notify();
+        true
+    }
+
+    fn launch(
+        &mut self,
+        guard: RunGuard,
+        request: RunRequest,
+        ai: AiSettings,
+        cx: &mut Context<Self>,
+    ) {
+        let services = services(cx);
+        let prompt = request.prompt.clone();
+        let offers = ai.offer_directions;
+        let rereads = (request.skill.as_deref() == Some(REVIEW_SKILL))
+            .then(|| request.chapter.clone())
+            .flatten();
         let task = writer::start(&services, guard, request, ai, cx, Self::on_agent);
         self.run = Some(Run {
             progress: Progress::new(prompt),
             followed: None,
             wrote: false,
             choice: None,
+            offers,
+            rereads,
+            ahead: false,
             _task: task,
         });
-        self.failure = None;
-        self.reply = false;
-        self.talk_open = true;
-        self.talk_scroll.scroll_to_bottom();
-        self.stage.update(cx, |stage, cx| {
-            stage.clear_selection(cx);
-            stage.set_locked(true, cx);
-        });
-        cx.notify();
-        true
+        self.stage.update(cx, |stage, cx| stage.set_locked(true, cx));
     }
 
     fn stop(&mut self, cx: &mut Context<Self>) {
@@ -602,12 +674,19 @@ impl BookView {
                 Reaction::None => {}
                 Reaction::Compose => {
                     // The pages are worth more than the conversation while they fill up.
-                    if run.progress.draft.is_some() && !std::mem::replace(&mut run.wrote, true) {
+                    if !run.ahead
+                        && run.progress.draft.is_some()
+                        && !std::mem::replace(&mut run.wrote, true)
+                    {
                         self.talk_open = false;
                     }
                     self.compose(cx);
                 }
                 Reaction::Reload => self.reload(cx),
+                Reaction::End(outcome) if run.ahead => {
+                    self.run = None;
+                    self.finish_ahead(outcome, cx);
+                }
                 Reaction::End(outcome) => {
                     // After writing, a line is enough: the text is what the author wants to see.
                     let run = self.run.take();
@@ -620,9 +699,21 @@ impl BookView {
                             tracing::warn!(%error, "the book could not be marked as finished");
                         }
                     }
+                    let offered = run.as_ref().is_some_and(|run| {
+                        run.choice == Some(Choice::Offer) && run.progress.has_offered()
+                    });
+                    let reread = run.as_ref().and_then(|run| run.rereads.clone());
                     let wrote = run.is_some_and(|run| run.wrote);
                     self.reply = wrote && matches!(outcome, Outcome::Finished { .. });
-                    self.talk_open |= !self.reply;
+                    let finished = matches!(outcome, Outcome::Finished { .. });
+                    self.talk_open |= !self.reply && !((offered || reread.is_some()) && finished);
+                    if reread.is_some() && finished {
+                        self.show_remarks(true, cx);
+                        self.reread = reread;
+                    }
+                    if self.book.auto.on && !finished {
+                        self.stalled = Some(outcome.clone());
+                    }
                     self.failure = match outcome {
                         Outcome::Finished { step_limit_reached: false } | Outcome::Cancelled => {
                             None
@@ -634,12 +725,19 @@ impl BookView {
                 }
             }
         }
-        self.talk_scroll.scroll_to_bottom();
+        if !self.is_writing_ahead() {
+            self.talk_scroll.scroll_to_bottom();
+        }
         cx.notify();
     }
 
     /// Puts the book back as it was before an agent changed it.
     fn restore(&mut self, checkpoint: &CheckpointId, window: &mut Window, cx: &mut Context<Self>) {
+        if self.is_writing_ahead() {
+            self.undoing = Some(checkpoint.clone());
+            self.stop(cx);
+            return;
+        }
         let services = services(cx);
         if services.is_busy(&self.book.id) {
             report(&Error::Busy, window, cx);
@@ -688,6 +786,10 @@ impl BookView {
             return;
         }
         let on = !self.is_editing(cx);
+        if on && self.is_writing_ahead() {
+            // It stops at its last sentence, and goes on after the edits.
+            self.stop(cx);
+        }
         if self.manuscript.is_some() {
             self.toggle_manuscript(window, cx);
         }
@@ -702,6 +804,7 @@ impl BookView {
         if let Some(editor) = self.manuscript.take() {
             editor.update(cx, |editor, cx| editor.save(window, cx));
             self.stage.update(cx, |stage, cx| window.focus(stage.focus_handle(), cx));
+            self.keep_ahead(cx);
             cx.notify();
             return;
         }
@@ -758,11 +861,19 @@ impl BookView {
         }
     }
 
+    fn export(&mut self, format: Format, window: &mut Window, cx: &mut Context<Self>) {
+        // What is being typed is part of the book.
+        self.flush(window, cx);
+        export(&self.book.summary(), format, window, cx);
+    }
+
     /// Fills the window's top bar.
     pub fn top_bar(&self, bar: TopBar, cx: &mut Context<Self>) -> TopBar {
         let running = self.is_running();
         let view = cx.entity();
         let has_picture = self.book.cover.image.is_some();
+        let unwritten = self.is_unwritten();
+        let remarks = self.book.open_remarks().count();
         let menu = icon_button("book-menu", IconName::Ellipsis, tr!("book.menu"))
             .dropdown_menu_with_anchor(gpui::Anchor::TopRight, move |menu, _, _| {
                 let item =
@@ -777,6 +888,19 @@ impl BookView {
                         )
                     };
                 menu.item(item(tr!("form.edit_book"), IconName::Pencil, Self::edit_details))
+                    .separator()
+                    .item(
+                        item(tr!("export.epub"), IconName::BookDown, |this, window, cx| {
+                            this.export(Format::Epub, window, cx);
+                        })
+                        .disabled(running || unwritten),
+                    )
+                    .item(
+                        item(tr!("export.pdf"), IconName::Printer, |this, window, cx| {
+                            this.export(Format::Pdf, window, cx);
+                        })
+                        .disabled(running || unwritten),
+                    )
                     .separator()
                     .item(
                         item(tr!("cover.generate"), IconName::WandSparkles, |this, window, cx| {
@@ -809,9 +933,9 @@ impl BookView {
         ))
         .right(toggle_button(
             icon_button("edit", IconName::SquarePen, tr!("book.edit"))
-                .disabled(running)
+                .disabled(self.is_answering())
                 .on_click(cx.listener(|this, _, window, cx| this.toggle_editing(window, cx))),
-            !running && self.is_editing(cx),
+            !self.is_answering() && self.is_editing(cx),
         ))
         .right(toggle_button(
             icon_button("manuscript", IconName::Scroll, tr!("book.manuscript"))
@@ -821,8 +945,17 @@ impl BookView {
         ))
         .right(menu)
         .right(toggle_button(
+            icon_button("remarks", IconName::Glasses, tr!("remarks.title"))
+                .when(remarks > 0, |this| this.label(remarks.to_string()))
+                .on_click(cx.listener(|this, _, _, cx| this.toggle_remarks(cx))),
+            self.remarks_open,
+        ))
+        .right(toggle_button(
             icon_button("context", IconName::PanelRight, tr!("context.title")).on_click(
                 cx.listener(|this, _, _, cx| {
+                    if !this.context_open {
+                        this.show_remarks(false, cx);
+                    }
                     this.context_open = !this.context_open;
                     this.context_revealed &= !this.context_open;
                     cx.notify();
@@ -856,6 +989,7 @@ impl Render for BookView {
         let t = cx.tokens();
         let contents = self.render_contents(window, cx).into_any_element();
         let context = self.render_context(window, cx).into_any_element();
+        let remarks = self.render_remarks(cx).into_any_element();
         let middle = match &self.manuscript {
             Some(editor) => editor.clone().into_any_element(),
             None => self.stage.clone().into_any_element(),
@@ -874,6 +1008,7 @@ impl Render for BookView {
                     .child(div().flex_1().min_h_0().w_full().child(middle))
                     .child(self.render_prompt(window, cx)),
             )
+            .child(SidePanel::right("remarks-panel", px(340.0), remarks).open(self.remarks_open))
             .child(SidePanel::right("context-panel", px(312.0), context).open(self.context_open))
     }
 }

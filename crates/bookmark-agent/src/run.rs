@@ -3,8 +3,8 @@ use std::{sync::Arc, time::Duration};
 use bookmark_core::{
     Error, Library, Result,
     ai::{
-        ChatRequest, Completion, FinishReason, ImageModel, Message, StreamEvent, TextModel,
-        WebSearch,
+        ChatRequest, Completion, FinishReason, ImageModel, Message, StreamEvent, StreamSink,
+        TextModel, WebSearch,
     },
     book::Book,
     conversation::{ActionRecord, ConversationEntry},
@@ -17,12 +17,15 @@ use serde_json::Value;
 use tokio_util::sync::CancellationToken;
 
 use crate::{
+    auto::AUTO_SKILL,
     beginning::{Beginning, START_BOOK},
+    crossroads,
     draft::Drafts,
     events::{AgentEvent, Change},
     prompt::{self, Material},
+    review::{REVIEW_SKILL, Review},
     skills::SkillRegistry,
-    tools::{self, CREATE_COVER, Ledger, Tool, ToolContext},
+    tools::{self, CREATE_COVER, Ledger, OFFER_DIRECTIONS, Tool, ToolContext},
 };
 
 const RETRY_DELAYS: [Duration; 2] = [Duration::from_secs(2), Duration::from_secs(6)];
@@ -54,7 +57,7 @@ pub struct Agent {
     tools: Vec<Box<dyn Tool>>,
 }
 
-enum End {
+pub(crate) enum End {
     Finished { step_limit_reached: bool },
     Cancelled,
     Failed(Error),
@@ -62,9 +65,23 @@ enum End {
 
 /// What the author will find in the conversation afterwards.
 #[derive(Default)]
-struct Transcript {
-    text: String,
-    actions: Vec<ActionRecord>,
+pub(crate) struct Transcript {
+    pub(crate) text: String,
+    pub(crate) actions: Vec<ActionRecord>,
+}
+
+impl End {
+    fn event(self, cost: f64) -> AgentEvent {
+        match self {
+            Self::Finished { step_limit_reached } => {
+                AgentEvent::Finished { cost, step_limit_reached }
+            }
+            Self::Cancelled => AgentEvent::Cancelled,
+            Self::Failed(error) => {
+                AgentEvent::Failed { code: error.code().into(), message: error.to_string() }
+            }
+        }
+    }
 }
 
 impl Agent {
@@ -99,11 +116,18 @@ impl Agent {
             expenses: self.expenses.as_ref(),
             ledger: Ledger::default(),
         };
+        if request.skill.as_deref() == Some(AUTO_SKILL) {
+            let end = self.write_ahead(&context, cancel, emit).await.unwrap_or_else(End::Failed);
+            emit(end.event(context.ledger.cost()));
+            return;
+        }
         let mut transcript = Transcript::default();
-        let end = match self.steps(&request, &context, cancel, emit, &mut transcript).await {
-            Ok(end) => end,
-            Err(error) => End::Failed(error),
+        let end = if request.skill.as_deref() == Some(REVIEW_SKILL) {
+            self.reread(&request, &context, cancel, emit, &mut transcript).await
+        } else {
+            self.steps(&request, &context, cancel, emit, &mut transcript).await
         };
+        let end = end.unwrap_or_else(End::Failed);
 
         let cost = context.ledger.cost();
         let checkpoint = context.ledger.checkpoint();
@@ -121,15 +145,28 @@ impl Agent {
                 tracing::error!(%error, "the conversation could not be saved");
             }
         }
-        emit(match end {
-            End::Finished { step_limit_reached } => {
-                AgentEvent::Finished { cost, step_limit_reached }
-            }
-            End::Cancelled => AgentEvent::Cancelled,
-            End::Failed(error) => {
-                AgentEvent::Failed { code: error.code().into(), message: error.to_string() }
-            }
-        });
+        emit(end.event(cost));
+    }
+
+    /// The author wants a second reader for the chapter on screen, and nothing else.
+    async fn reread(
+        &self,
+        request: &RunRequest,
+        context: &ToolContext<'_>,
+        cancel: &CancellationToken,
+        emit: Emit<'_>,
+        transcript: &mut Transcript,
+    ) -> Result<End> {
+        let written = |id: &&ChapterId| {
+            context.load_book().is_ok_and(|b| b.chapter(id).is_ok_and(|c| c.word_count > 0))
+        };
+        let chapter = request.chapter.as_ref().filter(written);
+        let chapter = chapter.ok_or_else(|| Error::Invalid("there is no text to read".into()))?;
+        let wish = request.prompt.trim();
+        Ok(match self.review(chapter, wish, context, cancel, emit, transcript).await? {
+            Review::Done => End::Finished { step_limit_reached: false },
+            Review::Cancelled => End::Cancelled,
+        })
     }
 
     async fn steps(
@@ -145,6 +182,9 @@ impl Agent {
             Some(START_BOOK) => Some(Beginning::of(&context.load_book()?)),
             _ => None,
         };
+        // The chapter is written and only directions are missing. Nothing that goes wrong from
+        // here on may look like a failure of the chapter.
+        let mut offering = false;
         for _ in 0..context.settings.max_steps {
             let book = context.load_book()?;
             let mut drafts = Drafts::default();
@@ -160,15 +200,31 @@ impl Agent {
                 temperature: context.settings.temperature,
                 max_output_tokens: context.settings.max_output_tokens,
             };
-            if !transcript.text.is_empty() && !transcript.text.ends_with('\n') {
+            if !offering && !transcript.text.is_empty() && !transcript.text.ends_with('\n') {
                 transcript.text.push_str("\n\n");
                 emit(AgentEvent::Text { delta: "\n\n".into() });
             }
+            // The directions belong on the last page, not in the conversation.
+            let mut aside = Transcript::default();
+            let told = if offering { &mut aside } else { &mut *transcript };
+            let quiet = |event: AgentEvent| {
+                if matches!(event, AgentEvent::ToolStarted { .. }) {
+                    emit(event);
+                }
+            };
+            let emit_answer: Emit<'_> = if offering { &quiet } else { emit };
             let answer = tokio::select! {
                 biased;
                 () = cancel.cancelled() => None,
-                answer = self.complete(chat, &book, &mut drafts, transcript, emit) => Some(answer),
+                answer = self.complete(chat, &book, &mut drafts, told, emit_answer) => Some(answer),
             };
+            if offering && let Some(Err(error)) = &answer {
+                tracing::warn!(%error, "no directions could be offered");
+                return Ok(End::Finished { step_limit_reached: false });
+            }
+            if offering {
+                drafts = Drafts::default();
+            }
             let completion = match answer {
                 Some(Ok(completion)) => completion,
                 interrupted => {
@@ -185,6 +241,9 @@ impl Agent {
                 return Ok(End::Failed(Error::Refused("content filter".into())));
             }
             if completion.tool_calls.is_empty() {
+                if offering {
+                    return Ok(End::Finished { step_limit_reached: false });
+                }
                 let drew_cover = transcript.actions.iter().any(|a| a.tool == CREATE_COVER);
                 let reminder = match &mut beginning {
                     Some(beginning) => beginning.reminder(
@@ -194,12 +253,25 @@ impl Agent {
                     ),
                     None => None,
                 };
-                let Some(reminder) = reminder else {
+                // Before the directions: once those are on the page, they can be followed.
+                if reminder.is_none()
+                    && context.settings.second_reader
+                    && self.review_new(context, cancel, emit, transcript).await == Review::Cancelled
+                {
+                    // The text is there: stopping the reader is not stopping the writer.
                     return Ok(End::Finished { step_limit_reached: false });
+                }
+                let reminder = match reminder {
+                    Some(reminder) => reminder,
+                    None if self.should_offer(request, context, transcript)? => {
+                        offering = true;
+                        crossroads::question(context.skills)
+                    }
+                    None => return Ok(End::Finished { step_limit_reached: false }),
                 };
                 // Models refuse conversations with an empty answer.
                 let text = if completion.text.trim().is_empty() {
-                    "I am not done.".into()
+                    "Done.".into()
                 } else {
                     completion.text
                 };
@@ -215,7 +287,7 @@ impl Agent {
                 let result = tokio::select! {
                     biased;
                     () = cancel.cancelled() => return Ok(End::Cancelled),
-                    result = self.call_tool(&call.name, &call.arguments, context) => result,
+                    result = self.call_tool(&call.name, &call.arguments, context, offering) => result,
                 };
                 let content = match result {
                     Ok(output) => {
@@ -262,8 +334,22 @@ impl Agent {
                 };
                 messages.push(Message::ToolResult { call_id: call.id, content });
             }
+            if offering && !context.load_book()?.directions().is_empty() {
+                return Ok(End::Finished { step_limit_reached: false });
+            }
         }
-        Ok(End::Finished { step_limit_reached: true })
+        Ok(End::Finished { step_limit_reached: !offering })
+    }
+
+    fn should_offer(
+        &self,
+        request: &RunRequest,
+        context: &ToolContext<'_>,
+        transcript: &Transcript,
+    ) -> Result<bool> {
+        let skill = request.skill.as_deref();
+        Ok(context.settings.offer_directions
+            && crossroads::is_reached(&context.load_book()?, skill, &transcript.actions))
     }
 
     fn opening(&self, request: &RunRequest, context: &ToolContext<'_>) -> Result<Vec<Message>> {
@@ -288,8 +374,8 @@ impl Agent {
         Ok(prompt::opening(request, &material, context.settings, context.skills))
     }
 
-    /// One model call, repeated after a temporary failure if nothing was shown yet.
-    async fn complete(
+    /// One model call of a run with tools.
+    pub(crate) async fn complete(
         &self,
         request: ChatRequest,
         book: &Book,
@@ -297,26 +383,38 @@ impl Agent {
         transcript: &mut Transcript,
         emit: Emit<'_>,
     ) -> Result<Completion> {
+        let mut sink = |event: StreamEvent| {
+            match &event {
+                StreamEvent::Text(delta) => {
+                    transcript.text.push_str(delta);
+                    emit(AgentEvent::Text { delta: delta.clone() });
+                }
+                StreamEvent::ToolCallStarted { name, .. } => {
+                    emit(AgentEvent::ToolStarted { tool: name.clone() });
+                }
+                StreamEvent::ToolCallArguments { .. } => {}
+            }
+            if let Some(prose) = drafts.observe(&event, book) {
+                emit(prose);
+            }
+        };
+        self.stream(request, &mut sink).await
+    }
+
+    /// One model call, repeated after a temporary failure if nothing was shown yet.
+    pub(crate) async fn stream(
+        &self,
+        request: ChatRequest,
+        sink: StreamSink<'_>,
+    ) -> Result<Completion> {
         let mut delays = RETRY_DELAYS.iter();
         loop {
             let mut started = false;
-            let mut sink = |event: StreamEvent| {
+            let mut watched = |event: StreamEvent| {
                 started = true;
-                match &event {
-                    StreamEvent::Text(delta) => {
-                        transcript.text.push_str(delta);
-                        emit(AgentEvent::Text { delta: delta.clone() });
-                    }
-                    StreamEvent::ToolCallStarted { name, .. } => {
-                        emit(AgentEvent::ToolStarted { tool: name.clone() });
-                    }
-                    StreamEvent::ToolCallArguments { .. } => {}
-                }
-                if let Some(prose) = drafts.observe(&event, book) {
-                    emit(prose);
-                }
+                sink(event);
             };
-            let result = self.text.complete(request.clone(), &mut sink).await;
+            let result = self.text.complete(request.clone(), &mut watched).await;
             match (result, delays.next()) {
                 (Err(Error::RateLimited | Error::Network(_)), Some(delay)) if !started => {
                     tokio::time::sleep(*delay).await;
@@ -331,7 +429,12 @@ impl Agent {
         name: &str,
         arguments: &str,
         context: &ToolContext<'_>,
+        offering: bool,
     ) -> Result<tools::ToolOutput> {
+        // The other tools stay in the request, so the provider can reuse what it has read.
+        if offering && name != OFFER_DIRECTIONS {
+            return Err(Error::Invalid(format!("only {OFFER_DIRECTIONS} can be used now")));
+        }
         let tool = self
             .tools
             .iter()

@@ -1,5 +1,6 @@
 //! The prompt at the bottom of the book.
 
+use bookmark_agent::AUTO_SKILL;
 use bookmark_ui::{ActiveTokens as _, IconName, icon_button, toggle_button};
 use gpui::{
     Context, InteractiveElement as _, IntoElement, ParentElement as _, SharedString, Styled as _,
@@ -44,7 +45,14 @@ impl BookView {
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let t = cx.tokens();
-        let running = self.is_running();
+        let running = self.is_answering();
+        let placeholder =
+            if self.book.auto.on { tr!("auto.placeholder") } else { tr!("prompt.placeholder") };
+        if self.placeholder != placeholder {
+            self.placeholder = placeholder.clone();
+            self.prompt.update(cx, |prompt, cx| prompt.set_placeholder(placeholder, window, cx));
+        }
+        let auto = self.auto_button(cx);
         let ready = !self.prompt.read(cx).value().trim().is_empty();
         let focused = {
             use gpui::Focusable as _;
@@ -59,7 +67,7 @@ impl BookView {
         let skills: Vec<_> = self
             .skills
             .iter()
-            .filter(|skill| !disabled.contains(&skill.name))
+            .filter(|skill| skill.name != AUTO_SKILL && !disabled.contains(&skill.name))
             .map(|skill| skill.name.clone())
             .collect();
         let chosen = self.skill.clone();
@@ -183,7 +191,7 @@ impl BookView {
                             .child(
                                 h_flex()
                                     .justify_between()
-                                    .child(h_flex().gap_1().child(skill).child(model))
+                                    .child(h_flex().gap_1().child(skill).child(model).child(auto))
                                     .child(h_flex().gap_2().child(talk).child(action)),
                             ),
                     ),

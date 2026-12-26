@@ -129,6 +129,7 @@ pub struct SettingsView {
     text_models: Models,
     image_models: Models,
     text_model: Entity<ChoiceState>,
+    reader_model: Entity<ChoiceState>,
     image_model: Entity<ChoiceState>,
     temperature: Entity<SliderState>,
     instructions: Entity<TextareaState>,
@@ -164,6 +165,7 @@ impl SettingsView {
         let image_style = area(&current.ai.image_style, tr!("ai.image_style_hint"), window, cx);
         let font = reading::font_choices(&current.book.font, window, cx);
         let text_model = ai::model_choices(&[], &current.ai.text_model, window, cx);
+        let reader_model = ai::reader_choices(&[], &current.ai.reader_model, window, cx);
         let image_model = ai::model_choices(&[], &current.ai.image_model, window, cx);
 
         let mut subscriptions = vec![
@@ -227,6 +229,7 @@ impl SettingsView {
             text_models: Models::Loading,
             image_models: Models::Loading,
             text_model,
+            reader_model,
             image_model,
             temperature,
             instructions,

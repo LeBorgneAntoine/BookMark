@@ -14,14 +14,16 @@ pub mod fonts;
 mod markdown;
 mod page;
 mod paginate;
+mod print;
 mod render;
 mod surface;
 mod typesetter;
 
 pub use cover::{Cover, PALETTES, Palette};
 pub use image::RgbaImage;
-pub use markdown::{Block, BlockKind, parse};
+pub use markdown::{Block, BlockKind, Text, parse};
 pub use page::{Page, Rect, Side};
+pub use print::{FontId, GlyphRun, PlacedGlyph, Sheet};
 pub use render::{Color, PageLook, Place};
 pub use typesetter::{
     BookFont, Closing, Entry, Images, Margins, NoImages, Opening, PageStyle, Typesetter,

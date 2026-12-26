@@ -5,9 +5,8 @@ use image::{Rgba, RgbaImage, imageops};
 
 use crate::{
     PAGE_HEIGHT, PAGE_WIDTH, Side,
-    markdown::Text,
     page::{Content, Glyph, Page, Rect},
-    typesetter::{Font, Images, PageStyle, Typesetter},
+    typesetter::{Images, PageStyle, Typesetter},
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -52,7 +51,7 @@ impl Typesetter {
         for placed in page.iter().flat_map(|page| &page.lines) {
             let (x, y) = (area.x, area.y + placed.y);
             match &placed.line.content {
-                Content::Text { glyphs, baseline } => {
+                Content::Text { glyphs, baseline, .. } => {
                     self.draw(&mut canvas, glyphs, x, y + baseline, look.ink);
                 }
                 Content::Rule { rect } => {
@@ -69,20 +68,9 @@ impl Typesetter {
             }
         }
         if let Some(folio) = place.folio {
-            let font = Font {
-                family: style.font.family,
-                size: 11.0,
-                bold: false,
-                italic: false,
-                tracking: 0.0,
-            };
-            let shapes = self.shape(&Text::from(folio), font);
-            let width: f32 = shapes.iter().map(|glyph| glyph.w).sum();
-            let glyphs: Vec<_> =
-                shapes.into_iter().map(|shape| Glyph { shape, source: 0..0 }).collect();
-            let x = area.x + (area.width - width) / 2.0;
+            let (glyphs, x, baseline) = self.folio(folio, style, place.side());
             let ink = mix(look.paper, look.ink, 0.7);
-            self.draw(&mut canvas, &glyphs, x, PAGE_HEIGHT - 28.0, ink);
+            self.draw(&mut canvas, &glyphs, x, baseline, ink);
         }
         self.surfaces.light(&mut canvas.pixels, place.side(), look.textured, place.number);
         canvas.pixels

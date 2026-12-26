@@ -3,7 +3,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     Error, Result,
+    auto::AutoStory,
     id::{BookId, ChapterId, ImageId},
+    review::Remark,
 };
 
 /// Version of the on-disk book format. Bump it when a change needs a migration.
@@ -13,6 +15,12 @@ pub const SCHEMA_VERSION: u32 = 1;
 pub const COVER_PALETTES: u8 = 8;
 
 const MAX_TITLE_CHARS: usize = 200;
+
+/// How many ways to go on are offered to the author at once.
+pub const DIRECTIONS: usize = 3;
+// They have to fit on one page.
+const MAX_DIRECTION_TITLE: usize = 60;
+const MAX_DIRECTION_TEXT: usize = 180;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -29,6 +37,15 @@ pub struct Book {
     /// The author decided that the story ends with its last chapter.
     #[serde(default)]
     pub finished: bool,
+    /// Where the story could go. Read it with [`Book::directions`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub crossroads: Option<Crossroads>,
+    /// What a second reader said. Read them with [`Book::open_remarks`].
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub remarks: Vec<Remark>,
+    /// Whether and how the story goes on by itself. See [`Book::next_part`].
+    #[serde(default, skip_serializing_if = "AutoStory::is_default")]
+    pub auto: AutoStory,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 }
@@ -120,6 +137,25 @@ pub struct ImageMeta {
     pub model: String,
 }
 
+/// Something that could happen next.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Direction {
+    pub title: String,
+    #[serde(default)]
+    pub text: String,
+}
+
+/// The directions offered at the end of a chapter.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Crossroads {
+    /// The chapter they follow, and how long it was.
+    pub after: ChapterId,
+    pub word_count: u32,
+    pub directions: Vec<Direction>,
+}
+
 /// What the library needs to draw a book on the shelf.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -166,6 +202,9 @@ impl Book {
             chapters: Vec::new(),
             images: Vec::new(),
             finished: false,
+            crossroads: None,
+            remarks: Vec::new(),
+            auto: AutoStory::default(),
             created_at: now,
             updated_at: now,
         })
@@ -217,6 +256,55 @@ impl Book {
         }
     }
 
+    /// The last chapter with a text.
+    pub fn last_written(&self) -> Option<&ChapterMeta> {
+        self.chapters.iter().rev().find(|chapter| chapter.word_count > 0)
+    }
+
+    /// Where the story could go from its last written chapter. Empty when nothing was
+    /// offered, or when the story has moved on since: another chapter follows, or this one
+    /// has grown or shrunk by more than a tenth.
+    pub fn directions(&self) -> &[Direction] {
+        match (&self.crossroads, self.last_written()) {
+            (Some(crossroads), Some(last))
+                if !self.finished
+                    && crossroads.after == last.id
+                    && crossroads.word_count.abs_diff(last.word_count)
+                        <= crossroads.word_count / 10 =>
+            {
+                &crossroads.directions
+            }
+            _ => &[],
+        }
+    }
+
+    /// Offers directions after the last written chapter, in place of those it had.
+    pub fn offer(&mut self, directions: Vec<Direction>) -> Result<()> {
+        let Some(last) = self.last_written() else {
+            return Err(Error::Invalid("the book has no text to continue".into()));
+        };
+        let mut offered: Vec<Direction> = Vec::new();
+        for direction in directions {
+            let title = shortened(&direction.title, MAX_DIRECTION_TITLE);
+            let text = shortened(&direction.text, MAX_DIRECTION_TEXT);
+            if !title.is_empty() && offered.iter().all(|other| other.title != title) {
+                offered.push(Direction { title, text });
+            }
+        }
+        offered.truncate(DIRECTIONS);
+        if offered.len() < DIRECTIONS {
+            return Err(Error::Invalid(format!(
+                "{DIRECTIONS} different directions are needed, each with a title"
+            )));
+        }
+        self.crossroads = Some(Crossroads {
+            after: last.id.clone(),
+            word_count: last.word_count,
+            directions: offered,
+        });
+        Ok(())
+    }
+
     pub fn move_chapter(&mut self, id: &ChapterId, position: usize) -> Result<()> {
         let from = self
             .chapters
@@ -253,6 +341,25 @@ pub fn valid_title(title: &str) -> Result<String> {
     Ok(title)
 }
 
+/// The text on one line, cut between two words when it is longer than `limit` characters.
+pub(crate) fn shortened(text: &str, limit: usize) -> String {
+    let mut out = String::new();
+    let mut length = 0;
+    for word in text.split_whitespace() {
+        // Room for a space before the word and an ellipsis after it.
+        length += word.chars().count() + 1;
+        if length > limit {
+            let kept = out.trim_end_matches(|c: char| !c.is_alphanumeric());
+            return format!("{kept}…");
+        }
+        if !out.is_empty() {
+            out.push(' ');
+        }
+        out.push_str(word);
+    }
+    out
+}
+
 /// Counts words in Markdown, ignoring image lines and bare punctuation.
 pub fn count_words(markdown: &str) -> u32 {
     markdown
@@ -281,6 +388,51 @@ mod tests {
         assert!(book.finished);
         book.insert_chapter("After", "", None).unwrap();
         assert!(!book.finished);
+    }
+
+    fn directions(titles: &[&str]) -> Vec<Direction> {
+        let direction = |title: &&str| Direction { title: title.to_string(), text: "Why.".into() };
+        titles.iter().map(direction).collect()
+    }
+
+    #[test]
+    fn directions_are_offered_until_the_story_moves_on() {
+        let mut book = book();
+        let three = || directions(&["Run", "Stay", "Ask"]);
+        book.insert_chapter("One", "", None).unwrap();
+        assert!(book.offer(three()).is_err(), "nothing to continue");
+        book.chapters[0].word_count = 1000;
+        // A chapter that is only planned does not count.
+        book.insert_chapter("Two", "", None).unwrap();
+        book.offer(three()).unwrap();
+        assert_eq!(book.directions().len(), 3);
+
+        book.chapters[0].word_count = 1080;
+        assert_eq!(book.directions().len(), 3, "a correction");
+        book.chapters[0].word_count = 1200;
+        assert!(book.directions().is_empty(), "a new passage");
+        book.chapters[0].word_count = 1000;
+        book.finished = true;
+        assert!(book.directions().is_empty(), "the end");
+        book.finished = false;
+        book.chapters[1].word_count = 900;
+        assert!(book.directions().is_empty(), "another chapter");
+    }
+
+    #[test]
+    fn directions_are_three_different_ones_that_fit() {
+        let mut book = book();
+        book.insert_chapter("One", "", None).unwrap();
+        book.chapters[0].word_count = 100;
+        assert!(book.offer(directions(&["Run", "Run", " Run ", "Stay"])).is_err());
+        assert!(book.offer(directions(&["Run", "", "Stay"])).is_err());
+        let mut four = directions(&["Run", "Stay", "Ask", "Wait"]);
+        four[0].text = "She  opens\nthe door, ".repeat(20);
+        book.offer(four).unwrap();
+        let offered = book.directions();
+        assert_eq!(offered.len(), DIRECTIONS);
+        assert!(offered[0].text.starts_with("She opens the door, She"));
+        assert!(offered[0].text.ends_with("…") && offered[0].text.chars().count() <= 180);
     }
 
     #[test]

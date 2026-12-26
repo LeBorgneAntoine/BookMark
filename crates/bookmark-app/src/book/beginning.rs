@@ -6,7 +6,7 @@ use bookmark_core::{
     context::{ContextData, ContextKind},
     id::BookId,
 };
-use bookmark_ui::{ActiveTokens as _, IconName, icon_button};
+use bookmark_ui::{ActiveTokens as _, IconName, Row, Toggle, icon_button};
 use gpui::{
     Context, Entity, EventEmitter, InteractiveElement as _, IntoElement, ParentElement as _,
     Render, StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _,
@@ -58,6 +58,8 @@ pub struct NewBookForm {
     idea: Entity<TextareaState>,
     people: Vec<Person>,
     next_key: usize,
+    /// Whether the story will go on by itself after its beginning.
+    auto: bool,
     /// Whether the AI can work: it needs a key.
     ready: bool,
     scroll: gpui::ScrollHandle,
@@ -70,7 +72,14 @@ impl NewBookForm {
         let idea = area("", tr!("beginning.idea_hint"), (6, 12), window, cx);
         idea.update(cx, |idea, cx| idea.focus(window, cx));
         let ready = services(cx).secrets.api_key().is_ok_and(|key| key.is_some());
-        Self { idea, people: Vec::new(), next_key: 0, ready, scroll: gpui::ScrollHandle::new() }
+        Self {
+            idea,
+            people: Vec::new(),
+            next_key: 0,
+            auto: false,
+            ready,
+            scroll: gpui::ScrollHandle::new(),
+        }
     }
 
     fn add_person(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -100,7 +109,8 @@ impl NewBookForm {
             synopsis: synopsis(&idea, &people, &tr!("beginning.nameless")),
             ..Default::default()
         };
-        match save(&services(cx).library, details, &people) {
+        let auto = with_ai && self.auto;
+        match save(&services(cx).library, details, &people, auto) {
             Ok(book) => {
                 cx.emit(Created { book, idea: with_ai.then_some(idea) });
                 true
@@ -146,10 +156,13 @@ fn character(person: &Sketch) -> ContextData {
     }
 }
 
-fn save(library: &Library, details: BookDetails, people: &[Sketch]) -> Result<BookId> {
+fn save(library: &Library, details: BookDetails, people: &[Sketch], auto: bool) -> Result<BookId> {
     let book = library.create_book(details)?;
     for person in people.iter().filter(|person| !person.name.is_empty()) {
         library.save_context(&book.id, None, character(person))?;
+    }
+    if auto {
+        library.start_auto(&book.id)?;
     }
     Ok(book.id)
 }
@@ -189,6 +202,7 @@ impl Render for NewBookForm {
                     )
             })
             .collect();
+        let view = cx.entity();
         let add = Button::new("add-person")
             .small()
             .icon(Icon::new(IconName::Plus))
@@ -221,6 +235,17 @@ impl Render for NewBookForm {
             .child(
                 div().text_size(rems(0.9)).text_color(t.soft).child(tr!("beginning.explanation")),
             )
+            .child(Row::new(tr!("auto.title")).hint(tr!("auto.hint")).child(Toggle::new(
+                "auto-story",
+                tr!("auto.title"),
+                self.auto,
+                move |auto, _, cx| {
+                    view.update(cx, |this, cx| {
+                        this.auto = auto;
+                        cx.notify();
+                    });
+                },
+            )))
             .when(!self.ready, |this| {
                 this.child(
                     h_flex()
@@ -287,7 +312,8 @@ mod tests {
             synopsis: synopsis("Nine tests.", &people, "Unnamed:"),
             ..Default::default()
         };
-        let id = save(&library, details, &people).unwrap();
+        let id = save(&library, details, &people, true).unwrap();
+        assert!(library.book(&id).unwrap().auto.on);
         let synopsis = library.book(&id).unwrap().details.synopsis;
         assert_eq!(synopsis, "Nine tests.\n\nUnnamed: a brother who lies");
         let entries = library.context(&id).unwrap();

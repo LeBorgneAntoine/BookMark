@@ -1,4 +1,4 @@
-use bookmark_core::{Error, ai::ModelInfo};
+use bookmark_core::{Error, ai::ModelInfo, settings::AiSettings};
 use bookmark_ui::{
     ActiveTokens as _, Choice, ChoiceEvent, ChoiceState, Dropdown, IconName, Row, Section,
     Segmented, Toggle, choose,
@@ -35,14 +35,24 @@ pub(super) fn model_choices(
     window: &mut Window,
     cx: &mut Context<SettingsView>,
 ) -> Entity<ChoiceState> {
-    let choices = models
-        .iter()
-        .map(|model| {
-            Choice::new(model.id.clone(), format!("{} — {}", model.name, model.id))
-                .details(prices::columns(model.price))
-        })
-        .collect();
+    choose(models.iter().map(model_choice).collect(), current, true, window, cx)
+}
+
+/// The same models, after the choice of keeping the writer's.
+pub(super) fn reader_choices(
+    models: &[ModelInfo],
+    current: &str,
+    window: &mut Window,
+    cx: &mut Context<SettingsView>,
+) -> Entity<ChoiceState> {
+    let same = Choice::new("", tr!("ai.same_model"));
+    let choices = std::iter::once(same).chain(models.iter().map(model_choice)).collect();
     choose(choices, current, true, window, cx)
+}
+
+fn model_choice(model: &ModelInfo) -> Choice {
+    Choice::new(model.id.clone(), format!("{} — {}", model.name, model.id))
+        .details(prices::columns(model.price))
 }
 
 /// What a model costs, as far as it is known.
@@ -64,25 +74,19 @@ pub(super) fn missing_price(models: &Models) -> SharedString {
 }
 
 impl SettingsView {
-    fn watch_text_model(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let watch =
-            cx.subscribe_in(&self.text_model, window, |_, _, event: &ChoiceEvent, _, cx| {
-                if let ChoiceEvent::Confirm(Some(id)) = event {
-                    let id = id.to_string();
-                    change(cx, |settings| settings.ai.text_model = id);
-                }
-            });
-        self._subscriptions.push(watch);
-    }
-
-    fn watch_image_model(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let watch =
-            cx.subscribe_in(&self.image_model, window, |_, _, event: &ChoiceEvent, _, cx| {
-                if let ChoiceEvent::Confirm(Some(id)) = event {
-                    let id = id.to_string();
-                    change(cx, |settings| settings.ai.image_model = id);
-                }
-            });
+    fn watch_model(
+        &mut self,
+        choices: &Entity<ChoiceState>,
+        store: fn(&mut AiSettings, String),
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let watch = cx.subscribe_in(choices, window, move |_, _, event: &ChoiceEvent, _, cx| {
+            if let ChoiceEvent::Confirm(Some(id)) = event {
+                let id = id.to_string();
+                change(cx, |settings| store(&mut settings.ai, id));
+            }
+        });
         self._subscriptions.push(watch);
     }
 
@@ -99,11 +103,14 @@ impl SettingsView {
         cx.spawn_in(window, async move |this, cx| {
             let Ok(text) = text.await else { return };
             let _ = this.update_in(cx, |this, window, cx| {
-                let current = settings(cx).ai.text_model.clone();
+                let ai = settings(cx).ai.clone();
                 this.text_models = Models::from(text);
                 if let Models::Ready(models) = &this.text_models {
-                    this.text_model = model_choices(models, &current, window, cx);
-                    this.watch_text_model(window, cx);
+                    let writer = model_choices(models, &ai.text_model, window, cx);
+                    let reader = reader_choices(models, &ai.reader_model, window, cx);
+                    this.watch_model(&writer, |ai, id| ai.text_model = id, window, cx);
+                    this.watch_model(&reader, |ai, id| ai.reader_model = id, window, cx);
+                    (this.text_model, this.reader_model) = (writer, reader);
                 }
                 cx.notify();
             });
@@ -112,8 +119,9 @@ impl SettingsView {
                 let current = settings(cx).ai.image_model.clone();
                 this.image_models = Models::from(image);
                 if let Models::Ready(models) = &this.image_models {
-                    this.image_model = model_choices(models, &current, window, cx);
-                    this.watch_image_model(window, cx);
+                    let painter = model_choices(models, &current, window, cx);
+                    this.watch_model(&painter, |ai, id| ai.image_model = id, window, cx);
+                    this.image_model = painter;
                 }
                 cx.notify();
             });
@@ -278,6 +286,14 @@ impl SettingsView {
                     .stacked()
                     .child(Dropdown::new(&self.text_model, tr!("ai.text_model"))),
             )
+            .when(current.second_reader, |this| {
+                this.child(
+                    Row::new(tr!("ai.reader_model"))
+                        .hint(price(&self.text_models, current.reader()))
+                        .stacked()
+                        .child(Dropdown::new(&self.reader_model, tr!("ai.reader_model"))),
+                )
+            })
             .child(
                 Row::new(tr!("ai.image_model"))
                     .hint(price(&self.image_models, &current.image_model))
@@ -343,6 +359,22 @@ impl SettingsView {
                 current.max_steps,
                 |value, cx| change(cx, |settings| settings.ai.max_steps = value),
             )))
+            .child(Row::new(tr!("ai.directions")).hint(tr!("ai.directions_hint")).child(
+                Toggle::new(
+                    "offer-directions",
+                    tr!("ai.directions"),
+                    current.offer_directions,
+                    |value, _, cx| change(cx, |settings| settings.ai.offer_directions = value),
+                ),
+            ))
+            .child(Row::new(tr!("ai.second_reader")).hint(tr!("ai.second_reader_hint")).child(
+                Toggle::new(
+                    "second-reader",
+                    tr!("ai.second_reader"),
+                    current.second_reader,
+                    |value, _, cx| change(cx, |settings| settings.ai.second_reader = value),
+                ),
+            ))
             .child(Row::new(tr!("ai.web")).hint(tr!("ai.web_hint")).child(Toggle::new(
                 "web-search",
                 tr!("ai.web"),

@@ -26,9 +26,19 @@ pub(crate) struct Glyph {
 
 #[derive(Debug, Clone)]
 pub(crate) enum Content {
-    Text { glyphs: Vec<Glyph>, baseline: f32 },
-    Image { id: String, rect: Rect },
-    Rule { rect: Rect },
+    /// `text` is what the ranges of the shapes refer to.
+    Text {
+        glyphs: Vec<Glyph>,
+        baseline: f32,
+        text: Arc<str>,
+    },
+    Image {
+        id: String,
+        rect: Rect,
+    },
+    Rule {
+        rect: Rect,
+    },
     Space,
 }
 
