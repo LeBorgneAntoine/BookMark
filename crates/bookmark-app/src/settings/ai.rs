@@ -375,6 +375,18 @@ impl SettingsView {
                     |value, _, cx| change(cx, |settings| settings.ai.second_reader = value),
                 ),
             ))
+            .child(Row::new(tr!("ai.portraits")).hint(tr!("ai.portraits_hint")).child(Toggle::new(
+                "portraits",
+                tr!("ai.portraits"),
+                current.portraits,
+                |value, _, cx| change(cx, |settings| settings.ai.portraits = value),
+            )))
+            .child(Row::new(tr!("ai.cast")).hint(tr!("ai.cast_hint")).child(Toggle::new(
+                "cast-notes",
+                tr!("ai.cast"),
+                current.cast_notes,
+                |value, _, cx| change(cx, |settings| settings.ai.cast_notes = value),
+            )))
             .child(Row::new(tr!("ai.web")).hint(tr!("ai.web_hint")).child(Toggle::new(
                 "web-search",
                 tr!("ai.web"),

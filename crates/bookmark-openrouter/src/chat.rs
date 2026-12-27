@@ -3,7 +3,7 @@ use bookmark_core::{
     Error, Result,
     ai::{
         ChatRequest, Completion, FinishReason, Message, StreamEvent, StreamSink, TextModel,
-        ToolCall,
+        ToolCall, Usage,
     },
 };
 use futures_util::StreamExt;
@@ -11,13 +11,15 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::{
-    client::{ApiError, OpenRouter, api_error, network, send},
+    client::{ApiError, OpenRouter, api_error, check, json as decode, network, send},
     sse::SseDecoder,
-    usage::UsageEntry,
+    usage::{GenerationEntry, UsageEntry},
 };
 
 #[derive(Deserialize)]
 struct Chunk {
+    #[serde(default)]
+    id: String,
     #[serde(default)]
     choices: Vec<Choice>,
     usage: Option<UsageEntry>,
@@ -40,8 +42,7 @@ struct Delta {
 
 #[derive(Deserialize)]
 struct ToolCallDelta {
-    #[serde(default)]
-    index: usize,
+    index: Option<usize>,
     id: Option<String>,
     function: Option<FunctionDelta>,
 }
@@ -62,15 +63,30 @@ impl TextModel for OpenRouter {
         while let Some(chunk) = stream.next().await {
             for event in decoder.push(&chunk.map_err(network)?) {
                 if event == "[DONE]" {
-                    return Ok(accumulator.completion);
+                    return accumulator.finish();
                 }
                 accumulator.apply(&event, sink)?;
             }
         }
         if accumulator.finished {
-            return Ok(accumulator.completion);
+            return accumulator.finish();
         }
         Err(Error::Network("the response stopped before it was complete".into()))
+    }
+
+    async fn spent(&self, id: &str) -> Result<Option<Usage>> {
+        #[derive(Deserialize)]
+        struct Body {
+            data: GenerationEntry,
+        }
+        let request = self.authorised(self.http().get(self.url("/generation")))?;
+        let response = request.query(&[("id", id)]).send().await.map_err(network)?;
+        // It takes OpenRouter some time to know.
+        if response.status() == reqwest::StatusCode::NOT_FOUND {
+            return Ok(None);
+        }
+        let Body { data } = decode(check(response).await?).await?;
+        Ok(data.into_usage())
     }
 }
 
@@ -135,13 +151,34 @@ fn message(message: &Message) -> Value {
 #[derive(Default)]
 struct Accumulator {
     completion: Completion,
+    accepted: bool,
+    /// The number the provider gave each tool call.
+    indexes: Vec<Option<usize>>,
+    /// The provider gave up in the middle.
+    broken: bool,
     finished: bool,
 }
 
 impl Accumulator {
+    fn finish(mut self) -> Result<Completion> {
+        if self.broken {
+            return Err(Error::Provider("the provider gave up in the middle of its answer".into()));
+        }
+        // The result of a call has to say which one it answers.
+        for (index, call) in self.completion.tool_calls.iter_mut().enumerate() {
+            if call.id.is_empty() {
+                call.id = format!("call_{index}");
+            }
+        }
+        Ok(self.completion)
+    }
+
     fn apply(&mut self, event: &str, sink: StreamSink<'_>) -> Result<()> {
         let chunk: Chunk = serde_json::from_str(event)
             .map_err(|error| Error::Provider(format!("unexpected stream event: {error}")))?;
+        if !chunk.id.is_empty() && !std::mem::replace(&mut self.accepted, true) {
+            sink(StreamEvent::Accepted { id: chunk.id });
+        }
         if let Some(error) = chunk.error {
             let status = error.code.as_u64().and_then(|c| u16::try_from(c).ok()).unwrap_or(500);
             return Err(api_error(status, error.message));
@@ -153,6 +190,7 @@ impl Accumulator {
             self.apply_delta(choice.delta, sink);
             if let Some(reason) = choice.finish_reason {
                 self.finished = true;
+                self.broken = reason == "error";
                 self.completion.finish = match reason.as_str() {
                     "tool_calls" => FinishReason::ToolCalls,
                     "length" => FinishReason::Length,
@@ -178,12 +216,25 @@ impl Accumulator {
     }
 
     fn apply_tool_call(&mut self, delta: ToolCallDelta, sink: StreamSink<'_>) {
-        // Indexes come from the network, so an absurd one must not allocate memory.
-        let index = delta.index.min(self.completion.tool_calls.len());
-        if index == self.completion.tool_calls.len() {
-            self.completion.tool_calls.push(ToolCall::default());
+        let calls = &mut self.completion.tool_calls;
+        let names = |text: &Option<String>| text.as_ref().is_some_and(|text| !text.is_empty());
+        let begins = delta.function.as_ref().is_some_and(|function| names(&function.name));
+        // Some providers leave the number out, or give the same one to every call. Another
+        // name with another identifier is another call all the same.
+        let known = match delta.index {
+            Some(_) => self.indexes.iter().rposition(|index| *index == delta.index),
+            None => calls.len().checked_sub(1),
+        };
+        let known = known.filter(|at| {
+            let same = !names(&delta.id) || delta.id.as_ref() == Some(&calls[*at].id);
+            !begins || calls[*at].name.is_empty() || same
+        });
+        let index = known.unwrap_or(calls.len());
+        if known.is_none() {
+            calls.push(ToolCall::default());
+            self.indexes.push(delta.index);
         }
-        let call = &mut self.completion.tool_calls[index];
+        let call = &mut calls[index];
         if let Some(id) = delta.id.filter(|id| !id.is_empty()) {
             call.id = id;
         }

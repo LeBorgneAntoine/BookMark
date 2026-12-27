@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 use crate::{
     Error, Result,
     auto::AutoStory,
+    cast::Cast,
     id::{BookId, ChapterId, ImageId},
     review::Remark,
 };
@@ -116,6 +117,9 @@ pub struct ChapterMeta {
     pub summary: String,
     #[serde(default)]
     pub word_count: u32,
+    /// Who is in it, once somebody has asked.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cast: Option<Cast>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -239,6 +243,7 @@ impl Book {
             title: valid_title(title)?,
             summary: summary.trim().to_owned(),
             word_count: 0,
+            cast: None,
         };
         let at = position.unwrap_or(self.chapters.len()).min(self.chapters.len());
         self.finished &= at < self.chapters.len();

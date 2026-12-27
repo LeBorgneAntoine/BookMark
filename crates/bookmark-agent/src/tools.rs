@@ -21,14 +21,18 @@ use bookmark_core::{
     settings::AiSettings,
     spending::Expense,
 };
-use serde::de::DeserializeOwned;
+use serde::{Deserialize, Deserializer, de::DeserializeOwned};
 use serde_json::Value;
 
-use crate::{events::Change, skills::SkillRegistry};
+use crate::{events::Change, review::REPORT_REMARKS, skills::SkillRegistry};
+
+pub(crate) use images::picture;
 
 pub const WRITE_CHAPTER: &str = "write_chapter";
 pub const APPEND_TO_CHAPTER: &str = "append_to_chapter";
 pub const CREATE_COVER: &str = "create_cover";
+pub const ILLUSTRATE_CHAPTER: &str = "illustrate_chapter";
+pub const LOAD_SKILL: &str = "load_skill";
 pub const SEARCH_WEB: &str = "search_web";
 pub const OFFER_DIRECTIONS: &str = "offer_directions";
 
@@ -177,6 +181,26 @@ pub fn all() -> Vec<Box<dyn Tool>> {
         Box::new(search::SearchWeb),
         Box::new(directions::OfferDirections),
     ]
+}
+
+/// Whether a tool leaves something behind in the book or its memory.
+pub fn changes_book(tool: &str) -> bool {
+    !tool.starts_with("read_")
+        && ![LOAD_SKILL, SEARCH_WEB, OFFER_DIRECTIONS, REPORT_REMARKS].contains(&tool)
+}
+
+/// A chapter number. Small models often write it as a text.
+fn number<'de, D: Deserializer<'de>>(deserializer: D) -> Result<usize, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Number {
+        Plain(usize),
+        Quoted(String),
+    }
+    match Number::deserialize(deserializer)? {
+        Number::Plain(number) => Ok(number),
+        Number::Quoted(text) => text.trim().parse().map_err(serde::de::Error::custom),
+    }
 }
 
 fn parse<T: DeserializeOwned>(args: Value) -> Result<T> {

@@ -44,3 +44,23 @@ impl From<UsageEntry> for Usage {
         }
     }
 }
+
+/// What OpenRouter remembers of a request, asked for afterwards.
+#[derive(Deserialize)]
+pub(crate) struct GenerationEntry {
+    total_cost: Option<f64>,
+    native_tokens_prompt: Option<u64>,
+    native_tokens_completion: Option<u64>,
+    native_tokens_cached: Option<u64>,
+}
+
+impl GenerationEntry {
+    pub(crate) fn into_usage(self) -> Option<Usage> {
+        Some(Usage {
+            cost: self.total_cost?,
+            input_tokens: self.native_tokens_prompt.unwrap_or(0),
+            cached_tokens: self.native_tokens_cached.unwrap_or(0),
+            output_tokens: self.native_tokens_completion.unwrap_or(0),
+        })
+    }
+}

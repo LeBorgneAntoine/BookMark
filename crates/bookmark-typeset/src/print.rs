@@ -83,7 +83,7 @@ impl Typesetter {
         let shapes = self.folio_shapes(folio, style);
         let width: f32 = shapes.iter().map(|glyph| glyph.w).sum();
         let glyphs = shapes.into_iter().map(|shape| Glyph { shape, source: 0..0 }).collect();
-        (glyphs, area.x + (area.width - width) / 2.0, crate::PAGE_HEIGHT - 28.0)
+        (glyphs, area.x + (area.width - width) / 2.0, style.page_size().1 - 28.0)
     }
 }
 

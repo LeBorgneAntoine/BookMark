@@ -71,9 +71,12 @@ impl OpenRouter {
     }
 
     pub(crate) fn post(&self, client: &reqwest::Client, path: &str) -> Result<RequestBuilder> {
+        self.authorised(client.post(self.url(path)))
+    }
+
+    pub(crate) fn authorised(&self, request: RequestBuilder) -> Result<RequestBuilder> {
         let key = self.secrets.api_key()?.ok_or(Error::MissingApiKey)?;
-        Ok(client
-            .post(self.url(path))
+        Ok(request
             .bearer_auth(key)
             .header("HTTP-Referer", APP_URL)
             .header("X-OpenRouter-Title", APP_TITLE))
@@ -144,7 +147,11 @@ impl OpenRouter {
 }
 
 pub(crate) async fn send(request: RequestBuilder) -> Result<Response> {
-    let response = request.send().await.map_err(network)?;
+    check(request.send().await.map_err(network)?).await
+}
+
+/// Turns an answer that reports a failure into an error.
+pub(crate) async fn check(response: Response) -> Result<Response> {
     let status = response.status();
     if status.is_success() {
         return Ok(response);

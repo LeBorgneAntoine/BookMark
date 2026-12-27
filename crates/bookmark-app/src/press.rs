@@ -57,9 +57,7 @@ impl Press {
 
 /// Hands an image to the graphics card's format.
 pub fn texture(mut image: RgbaImage) -> Arc<RenderImage> {
-    for pixel in image.pixels_mut() {
-        pixel.0.swap(0, 2);
-    }
+    bookmark_typeset::swap_red_and_blue(&mut image);
     Arc::new(RenderImage::new(vec![image::Frame::new(image)]))
 }
 

@@ -10,7 +10,9 @@ use bookmark_core::{
     book::{Book, Division},
     id::{BookId, ChapterId, ImageId},
 };
-use bookmark_typeset::{Block, Entry, Images, Opening, Page, PageStyle, RgbaImage, Typesetter};
+use bookmark_typeset::{
+    Block, Entry, Format, Images, Opening, Page, PageStyle, RgbaImage, Typesetter,
+};
 use gpui::SharedString;
 
 use super::closing::{Choice, Closing};
@@ -184,6 +186,26 @@ impl BookLayout {
         moved.unwrap_or(spread)
     }
 
+    /// The page on which a position of a chapter is printed.
+    pub fn page_showing(&self, chapter: usize, at: usize) -> Option<usize> {
+        let (first, last) = (self.first_page(chapter)?, self.last_page(chapter)?);
+        let shows = |page: &usize| {
+            let text = self.faces[*page].page.as_ref().and_then(|page| page.text());
+            text.is_some_and(|text| text.start <= at)
+        };
+        Some((first..=last).rev().find(shows).unwrap_or(first))
+    }
+
+    /// The first words of a chapter printed on these pages.
+    pub fn words_on(&self, pages: [usize; 2]) -> Option<(usize, usize)> {
+        pages.into_iter().find_map(|page| {
+            let face = self.faces.get(page)?;
+            let Kind::Chapter(chapter) = face.kind else { return None };
+            let text = face.page.as_ref().and_then(|page| page.text());
+            Some((chapter, text.map_or(0, |text| text.start)))
+        })
+    }
+
     pub fn index_of(&self, chapter: &ChapterId) -> Option<usize> {
         self.chapters.iter().position(|layout| &layout.id == chapter)
     }
@@ -223,13 +245,16 @@ impl Composer {
             self.chapters.clear();
             self.style = style.clone();
         }
-        let mut faces = vec![
-            Face::empty(Kind::Endpaper),
-            Face::new(
-                Kind::Title,
-                typesetter.title_page(style, &book.title, &book.author, &book.genre),
-            ),
-        ];
+        // A text that scrolls has neither covers, nor numbers, nor two sides.
+        let paged = !style.is_scroll();
+        let title = typesetter.title_page(style, &book.title, &book.author, &book.genre);
+        let mut faces = Vec::new();
+        if paged {
+            // Nothing is seen of the cover around pages that fill the screen.
+            let whole = matches!(style.format, Format::Sheet { .. });
+            faces.push(Face::empty(if whole { Kind::Blank } else { Kind::Endpaper }));
+        }
+        faces.push(Face::new(Kind::Title, title));
         let mut chapters = Vec::with_capacity(book.chapters.len());
         let mut kept = HashMap::with_capacity(book.chapters.len());
         for chapter in &book.chapters {
@@ -263,14 +288,15 @@ impl Composer {
             let mut folio = 1;
             let mut entries = Vec::with_capacity(chapters.len());
             for (chapter, layout) in book.chapters.iter().zip(&chapters) {
-                entries.push(Entry { title: chapter.title.clone(), page: folio.to_string() });
+                let page = if paged { folio.to_string() } else { String::new() };
+                entries.push(Entry { title: chapter.title.clone(), page });
                 folio += layout.pages.len();
             }
             let contents = typesetter.contents(style, &book.contents_heading, &entries);
             faces.extend(contents.into_iter().map(|page| Face::new(Kind::Contents, page)));
             // The text begins on a right page, as in any book. It also keeps its side when
             // the contents get longer.
-            if faces.len().is_multiple_of(2) {
+            if paged && faces.len().is_multiple_of(2) {
                 faces.push(Face::empty(Kind::Blank));
             }
         }
@@ -282,7 +308,7 @@ impl Composer {
                 faces.push(Face {
                     kind: Kind::Chapter(index),
                     page: Some(page.clone()),
-                    folio: Some(folio.to_string()),
+                    folio: paged.then(|| folio.to_string()),
                 });
                 folio += 1;
             }
@@ -291,7 +317,7 @@ impl Composer {
         if let Some(closing) = closing {
             faces.push(Face::new(Kind::Closing, closing.page(typesetter, style)));
         }
-        if !faces.len().is_multiple_of(2) {
+        if paged && !faces.len().is_multiple_of(2) {
             faces.push(Face::empty(Kind::Blank));
         }
         let choices = closing.map(Closing::choices).unwrap_or_default();

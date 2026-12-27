@@ -64,6 +64,7 @@ fn character(name: &str) -> ContextData {
         details: String::new(),
         pinned: false,
         related: Vec::new(),
+        portrait: None,
     }
 }
 
@@ -232,4 +233,47 @@ fn remarks_are_accepted_taken_back_or_refused() {
     assert!(open().is_empty());
     library.delete_chapter(&b.id, &chapter).unwrap();
     assert!(library.book(&b.id).unwrap().remarks.is_empty());
+}
+
+#[test]
+fn a_portrait_stays_with_its_character() {
+    let (_dir, library) = library();
+    let id = book(&library, "Salt").id;
+    let ada = library.save_context(&id, None, character("Ada")).unwrap();
+    let before = library.checkpoint(&id).unwrap();
+    library.set_portrait(&id, &ada.id, Some((PNG, " A face ", "painter"))).unwrap();
+    let portrait = |library: &Library| library.context(&id).unwrap()[0].data.portrait.clone();
+    let drawn = portrait(&library).unwrap();
+    let (meta, bytes) = library.image(&id, &drawn).unwrap();
+    assert_eq!((&*meta.prompt, &*meta.model, &*bytes), ("A face", "painter", PNG));
+
+    // Neither an edit nor going back to an older text loses it.
+    library.save_context(&id, Some(ada.id.clone()), character("Ada Kerr")).unwrap();
+    assert_eq!(portrait(&library), Some(drawn.clone()));
+    library.restore(&id, &before).unwrap();
+    assert_eq!(library.context(&id).unwrap()[0].data.name, "Ada");
+    assert_eq!(portrait(&library), Some(drawn));
+
+    library.set_portrait(&id, &ada.id, None).unwrap();
+    assert_eq!(portrait(&library), None);
+    library.delete_context(&id, &ada.id).unwrap();
+    let images = library.book(&id).unwrap().images.len();
+    assert!(library.set_portrait(&id, &ada.id, Some((PNG, "", ""))).is_err());
+    assert_eq!(library.book(&id).unwrap().images.len(), images);
+}
+
+#[test]
+fn notes_on_the_cast_do_not_make_a_book_more_recent() {
+    use bookmark_core::cast::{Cast, Presence, Scene};
+    let (_dir, library) = library();
+    let id = book(&library, "Salt").id;
+    let chapter = library.create_chapter(&id, "One", "", None).unwrap().id;
+    library.write_chapter(&id, &chapter, "Ada waits.").unwrap();
+    let before = library.book(&id).unwrap();
+    let present = vec![Presence { name: "Ada".into(), why: "Waits".into() }];
+    let cast = Cast::new("Ada waits.", vec![Scene { start: "Ada".into(), present }]).unwrap();
+    library.set_cast(&id, &chapter, cast.clone()).unwrap();
+    let after = library.book(&id).unwrap();
+    assert_eq!(after.updated_at, before.updated_at);
+    assert_eq!(after.chapters[0].cast, Some(cast));
 }

@@ -6,6 +6,7 @@
 pub mod ai;
 pub mod auto;
 pub mod book;
+pub mod cast;
 pub mod context;
 pub mod conversation;
 pub mod error;

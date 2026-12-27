@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.3.0
+
+- What you pay for is kept. A text the AI could not finish or wrote down badly goes into the book up to its last whole sentence. An AI that stops after a promise, or without a word, is asked once to do the work. If nothing comes of it you are told so, with what it cost, and it no longer repeats the same failure at your expense
+- An answer you stop may still be billed by some providers: its real cost is now looked up and counted in Settings › Spending
+- The conversation keeps every request, even those that failed, and has buttons: stop, try again, undo the changes and put them back, copy, and edit a request before sending it again
+- The text of the conversation can be selected and copied, your own words too, even while the AI answers. Scroll up during an answer and it stays where you are
+- Auto story writes its next pages as soon as you switch it on or make a wish, even if you still have many pages to read
+- Read by scrolling: one button at the top of the window turns the book into a single column as wide as the window, with larger text, and back again, without losing your place. Make the text larger or smaller with the buttons beside it, `Ctrl` and the wheel, or `Ctrl` `+` and `Ctrl` `-`. Editing, choices and Auto story work there too
+- Nothing jumps when the text changes: it grows and shrinks around the line under the pointer, or the one you are reading, and stays on screen until the new text is ready. The same goes for the size of the window, the panels, and going from one way of reading to another, which brings you back to the very line you left
+- Scrolling glides: it leaves at once, stops cleanly, and keeps an even pace
+- Read on the whole screen: two pages of paper from edge to edge, and nothing else. They turn like those of the book, by hand or with the keys, and the text can be made larger with `Ctrl` and the wheel, `Ctrl` `+` and `Ctrl` `-`, or the buttons at the top. Move the pointer to the top for the buttons, to the bottom for the prompt. `F11` or the button at the top opens it, `Esc` leaves it
+- Characters have a face: each new one gets its portrait, whether you add it or the AI invents it. Draw it again or remove it in the story memory, where you can also ask for the portraits of the characters you already have. Each portrait costs one picture: switch them off in Settings › Artificial intelligence, or for one character when you add it
+- Who is here: a panel lists the characters of the pages you are reading, with their portrait and why they are there, and follows you as you read. It tells nothing you have not read yet. The writer reads each chapter once to explain it, only while the panel is open. Switch that off in Settings › Artificial intelligence, and the panel quotes the text instead
+- The list of illustrators only offers models that draw from a description. Those that need a picture to start from are left out
+- The title of a book no longer runs under the buttons in a small window
+
 ## 0.2.3
 
 - Auto story: the story writes itself while you read, about five pages ahead of you, and waits when you stop. No more stop at the end of a chapter. Switch it on under the prompt, on the last page, or when you begin a book. Say what you would like to happen and the next pages follow; ask for the end and it comes in a few pages. If something goes wrong it pauses instead of trying again at your expense, and one click undoes everything it wrote

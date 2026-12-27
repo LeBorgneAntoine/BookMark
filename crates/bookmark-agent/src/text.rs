@@ -27,6 +27,20 @@ pub fn insert_image(content: &str, image: &ImageId, caption: &str, anchor: Optio
     }
 }
 
+/// An interrupted text, up to its last whole sentence.
+pub fn whole_sentences(text: &str) -> &str {
+    let mut end = 0;
+    let mut closed = false;
+    for (at, c) in text.char_indices() {
+        if closed && c.is_whitespace() {
+            end = at;
+        }
+        closed = matches!(c, '.' | '!' | '?' | '…')
+            || (closed && matches!(c, '"' | '”' | '’' | '»' | '*' | ')' | '\u{202f}' | '\u{a0}'));
+    }
+    if closed { text } else { text[..end].trim_end() }
+}
+
 fn find_once(content: &str, needle: &str) -> Result<std::ops::Range<usize>> {
     if needle.is_empty() {
         return Err(Error::Invalid("old_text is empty".into()));

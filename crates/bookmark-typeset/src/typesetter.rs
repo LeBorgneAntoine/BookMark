@@ -14,7 +14,7 @@ use crate::{
     fonts,
     markdown::{Block, BlockKind, Run, Text, parse},
     page::{Content, Glyph, Line, Page, Placed, Rect},
-    paginate::paginate,
+    paginate::{cut, paginate},
     surface::Surfaces,
 };
 
@@ -30,8 +30,26 @@ pub enum Margins {
     Wide,
 }
 
+/// What the text is poured into.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub enum Format {
+    /// Pages of a book, with their margins.
+    #[default]
+    Page,
+    /// Pages of another shape, for a book that fills a screen.
+    Sheet { width: f32, height: f32 },
+    /// One long column of this width, cut into strips.
+    Scroll { width: f32 },
+}
+
+/// Room on both sides of a scrolling column, for letters that lean out of it.
+const BLEED: f32 = 24.0;
+/// A strip of scrolling text is about this high.
+const STRIP: f32 = 11.3;
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct PageStyle {
+    pub format: Format,
     pub font: BookFont,
     pub font_size: f32,
     /// Multiple of the font size.
@@ -48,6 +66,7 @@ pub struct PageStyle {
 impl Default for PageStyle {
     fn default() -> Self {
         Self {
+            format: Format::default(),
             font: BookFont::ALL[0],
             font_size: 16.0,
             line_height: 1.55,
@@ -69,19 +88,80 @@ impl PageStyle {
         }
     }
 
+    /// Lines of a page are at whole units. A scrolling text keeps its proportions instead, so
+    /// that a larger one is the same, seen from closer.
+    fn whole(&self, height: f32) -> f32 {
+        if self.is_scroll() { height } else { height.round() }
+    }
+
     pub(crate) fn leading(&self) -> f32 {
-        (self.font_size * self.line_height).round()
+        self.whole(self.font_size * self.line_height)
     }
 
     /// Where text goes on a page. The inner margin is wider, to clear the fold.
     pub fn text_area(&self, side: Side) -> Rect {
+        if let Format::Scroll { width } = self.format {
+            // The height only limits pictures and openings.
+            return Rect { x: BLEED, y: 0.0, width, height: PAGE_HEIGHT };
+        }
         let (inner, outer) = self.margins();
         let (top, bottom) = (54.0, 60.0);
         let leading = self.leading();
+        let (page_width, page_height) = self.page_size();
         // Whole lines only, so facing pages end at the same height.
-        let height = ((PAGE_HEIGHT - top - bottom) / leading).floor() * leading;
-        let x = if side == Side::Left { outer } else { inner };
-        Rect { x, y: top, width: PAGE_WIDTH - inner - outer, height }
+        let lines = ((page_height - top - bottom) / leading).floor().max(1.0);
+        let room = page_width - inner - outer;
+        let width = match self.format {
+            Format::Sheet { .. } => room.min(self.longest_line()),
+            _ => room,
+        };
+        let x = if side == Side::Left { outer } else { inner } + (room - width) / 2.0;
+        Rect { x, y: top, width, height: lines * leading }
+    }
+}
+
+impl PageStyle {
+    pub fn is_scroll(&self) -> bool {
+        matches!(self.format, Format::Scroll { .. })
+    }
+
+    /// Width of the images of the pages.
+    pub fn sheet_width(&self) -> f32 {
+        match self.format {
+            Format::Scroll { width } => width + BLEED * 2.0,
+            _ => self.page_size().0,
+        }
+    }
+
+    /// Width and height of a page. A scrolling text has none, and takes those of a book.
+    pub fn page_size(&self) -> (f32, f32) {
+        match self.format {
+            Format::Sheet { width, height } => (width, height),
+            _ => (PAGE_WIDTH, PAGE_HEIGHT),
+        }
+    }
+
+    /// Where margins that follow the paper stop: beyond, the eye no longer finds the next
+    /// line.
+    pub fn longest_line(&self) -> f32 {
+        match self.margins {
+            Margins::Narrow => f32::INFINITY,
+            Margins::Normal => self.font_size * 40.0,
+            Margins::Wide => self.font_size * 30.0,
+        }
+    }
+
+    /// How to print what is not the text itself. It keeps the width of a page, in the middle
+    /// of a scrolling column, this far to the right.
+    fn apart(&self) -> (Self, f32) {
+        match self.format {
+            Format::Page | Format::Sheet { .. } => (self.clone(), 0.0),
+            Format::Scroll { width } => {
+                let style = Self { format: Format::Page, ..self.clone() };
+                let shift = (width - style.text_area(Side::Left).width) / 2.0;
+                (style, shift)
+            }
+        }
     }
 }
 
@@ -240,7 +320,7 @@ impl Typesetter {
                     if let Some(first) = lines.first_mut() {
                         first.glued |= key.glued;
                         if key.after_quote {
-                            let room = (style.leading() / 2.0).round();
+                            let room = style.whole(style.leading() / 2.0);
                             first.space_before = first.space_before.max(room);
                         }
                     }
@@ -255,10 +335,14 @@ impl Typesetter {
             }
             previous = Some(&block.kind);
         }
-        let pages = paginate(lines, area.height)
-            .into_iter()
-            .map(|lines| Page { lines, width: area.width })
-            .collect();
+        let pages = if style.is_scroll() {
+            // Room before the next chapter, and to write a paragraph after the last one.
+            let end = Line { glued: true, ..space(style.leading() * 3.0) };
+            lines.extend(placed(vec![end]));
+            strips(lines, area.width, style.leading() * STRIP)
+        } else {
+            pages(lines, area)
+        };
         (blocks, pages)
     }
 
@@ -266,12 +350,16 @@ impl Typesetter {
         let leading = style.leading();
         let family = style.font.family;
         let size = style.font_size;
-        let mut lines = vec![space((leading * 4.0).min(area.height * 0.2))];
+        let above = match style.is_scroll() {
+            true => leading * 3.5,
+            false => (leading * 4.0).min(area.height * 0.2),
+        };
+        let mut lines = vec![space(above)];
         let label = opening.label.to_uppercase();
         let small = Font { family, size: size * 0.72, bold: false, italic: false, tracking: 0.16 };
         lines.extend(self.centered(&label, small, area.width, leading));
         let large = Font { family, size: size * 1.75, bold: false, italic: false, tracking: 0.0 };
-        lines.extend(self.centered(opening.title, large, area.width, (size * 2.1).round()));
+        lines.extend(self.centered(opening.title, large, area.width, style.whole(size * 2.1)));
         let rule = Rect { x: area.width / 2.0 - 16.0, y: leading * 0.7, width: 32.0, height: 0.8 };
         lines.push(Line {
             height: leading * 2.0,
@@ -294,7 +382,7 @@ impl Typesetter {
             italic: false,
             tracking: 0.0,
         };
-        let paragraph_space = if style.indent { 0.0 } else { (leading * 0.6).round() };
+        let paragraph_space = if style.indent { 0.0 } else { style.whole(leading * 0.6) };
         match &key.kind {
             BlockKindKey::Paragraph(text) => {
                 let indent = if key.indent { style.font_size * 1.4 } else { 0.0 };
@@ -329,7 +417,7 @@ impl Typesetter {
                 let mut lines = self.text_lines(style, text, Font { italic: true, ..font }, &set);
                 keep_ends_together(&mut lines);
                 if let Some(first) = lines.first_mut() {
-                    first.space_before = (leading / 2.0).round();
+                    first.space_before = style.whole(leading / 2.0);
                 }
                 lines
             }
@@ -457,7 +545,7 @@ impl Typesetter {
         font: Font,
         set: &Setting<'_>,
     ) -> Vec<Line> {
-        let leading = style.leading().max((font.size * 1.3).round());
+        let leading = style.leading().max(style.whole(font.size * 1.3));
         let glyphs = self.shape(text, font);
         // With a hyphen at its end, for the lines that need one.
         let printed: Arc<str> = format!("{}-", text.plain).into();
@@ -572,6 +660,7 @@ impl Typesetter {
         author: &str,
         genre: &str,
     ) -> Page {
+        let (scrolls, (style, shift)) = (style.is_scroll(), style.apart());
         let area = style.text_area(Side::Right);
         let family = style.font.family;
         let font = |size: f32| Font { family, size, bold: false, italic: false, tracking: 0.0 };
@@ -586,10 +675,11 @@ impl Typesetter {
         let used: f32 = lines.iter().chain(&genre).map(|line| line.height).sum();
         lines.push(space((area.height - used).max(0.0)));
         lines.append(&mut genre);
-        single_page(lines, area)
+        alone(single_page(lines, area), scrolls, shift)
     }
 
     pub fn contents(&mut self, style: &PageStyle, heading: &str, entries: &[Entry]) -> Vec<Page> {
+        let (scrolls, (style, shift)) = (style.is_scroll(), &style.apart());
         let area = style.text_area(Side::Left);
         let family = style.font.family;
         let size = style.font_size;
@@ -629,14 +719,15 @@ impl Typesetter {
                 line
             }));
         }
-        paginate(lines, area.height)
-            .into_iter()
-            .map(|lines| Page { lines, width: area.width })
-            .collect()
+        if scrolls {
+            return vec![alone(stacked(spaced(lines), area), true, *shift)];
+        }
+        pages(lines, area)
     }
 
     /// A page with a short message in its middle, in italics.
     pub fn message_page(&mut self, style: &PageStyle, message: &str) -> Page {
+        let (scrolls, (style, shift)) = (style.is_scroll(), style.apart());
         let area = style.text_area(Side::Left);
         let font = Font {
             family: style.font.family,
@@ -647,20 +738,21 @@ impl Typesetter {
         };
         let mut lines = vec![space(area.height * 0.36)];
         lines.extend(self.centered(message, font, area.width * 0.999, style.leading()));
-        single_page(lines, area)
+        alone(single_page(lines, area), scrolls, shift)
     }
 
     /// The page after the last one. Its choices, then its asides, are entries of the page.
     /// Everything has to fit, whatever the text of the book looks like, so its letters get
     /// smaller until it does.
     pub fn closing_page(&mut self, style: &PageStyle, closing: &Closing<'_>) -> Page {
+        let (scrolls, (style, shift)) = (style.is_scroll(), style.apart());
         let height = style.text_area(Side::Left).height;
         let mut size = style.font_size.min(18.0);
         loop {
-            let page = self.closing_in(style, closing, size);
+            let page = self.closing_in(&style, closing, size);
             let used: f32 = page.lines.iter().map(|placed| placed.line.height).sum();
             if used <= height || size <= SMALLEST_CLOSING {
-                return page;
+                return alone(page, scrolls, shift);
             }
             size -= 1.0;
         }
@@ -961,6 +1053,49 @@ fn entry(line: Line, index: usize) -> Placed {
     Placed { line: Arc::new(line), y: 0.0, block: None, origin: 0, entry: Some(index) }
 }
 
+fn pages(lines: Vec<Placed>, area: Rect) -> Vec<Page> {
+    let pages = paginate(lines, area.height).into_iter();
+    pages.map(|lines| Page { lines, width: area.width, height: 0.0 }).collect()
+}
+
+fn strips(lines: Vec<Placed>, width: f32, height: f32) -> Vec<Page> {
+    let strips = cut(lines, height).into_iter();
+    strips.map(|(lines, height)| Page { lines, width, height }).collect()
+}
+
+/// Turns the room above lines into lines.
+fn spaced(lines: Vec<Placed>) -> Vec<Placed> {
+    let mut all = Vec::with_capacity(lines.len() * 2);
+    for line in lines {
+        if line.line.space_before > 0.0 {
+            all.extend(placed(vec![space(line.line.space_before)]));
+        }
+        all.push(line);
+    }
+    all
+}
+
+/// A page that is not text, as it is or `shift` to the right in a scrolling column.
+fn alone(mut page: Page, scrolls: bool, shift: f32) -> Page {
+    if !scrolls {
+        return page;
+    }
+    for placed in &mut page.lines {
+        let mut line = Line::clone(&placed.line);
+        match &mut line.content {
+            Content::Text { glyphs, .. } => {
+                glyphs.iter_mut().for_each(|glyph| glyph.shape.x += shift);
+            }
+            Content::Rule { rect } | Content::Image { rect, .. } => rect.x += shift,
+            Content::Space => {}
+        }
+        placed.line = Arc::new(line);
+    }
+    page.width += shift * 2.0;
+    page.height = page.bottom() + 72.0;
+    page
+}
+
 fn single_page(lines: Vec<Line>, area: Rect) -> Page {
     stacked(placed(lines), area)
 }
@@ -972,5 +1107,5 @@ fn stacked(mut lines: Vec<Placed>, area: Rect) -> Page {
         line.y = y;
         y += line.line.height;
     }
-    Page { lines, width: area.width }
+    Page { lines, width: area.width, height: 0.0 }
 }

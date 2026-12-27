@@ -1,20 +1,50 @@
-use std::rc::Rc;
+use std::{rc::Rc, sync::Arc};
 
 use gpui::{
     AnimationExt as _, AnyElement, App, ClickEvent, Div, ElementId, FontWeight, Hsla,
-    InteractiveElement as _, IntoElement, ParentElement, Pixels, RenderOnce, SharedString,
-    SpringAnimation, StatefulInteractiveElement as _, Styled, Window, div,
+    InteractiveElement as _, IntoElement, ParentElement, Pixels, RenderImage, RenderOnce,
+    SharedString, SpringAnimation, StatefulInteractiveElement as _, Styled, Window, div, img,
     prelude::FluentBuilder as _, px, rems,
 };
 use gpui_component::{
     Icon, Selectable as _, Sizable as _,
     button::{Button, ButtonVariants as _},
     h_flex,
+    spinner::Spinner,
     switch::Switch,
     v_flex,
 };
 
 use crate::{ActiveTokens as _, IconName, motion};
+
+/// Somebody's face, or their initial while there is no picture. `busy` when one is on its way.
+pub fn portrait(
+    initial: SharedString,
+    image: Option<Arc<RenderImage>>,
+    busy: bool,
+    width: Pixels,
+    cx: &App,
+) -> Div {
+    let t = cx.tokens();
+    let radius = (width * 0.18).min(px(14.0));
+    div()
+        .flex_none()
+        .size(width)
+        .rounded(radius)
+        .overflow_hidden()
+        .bg(t.active)
+        .flex()
+        .items_center()
+        .justify_center()
+        .map(|this| match image {
+            Some(image) => this
+                .child(img(image).size_full().rounded(radius).when(busy, |this| this.opacity(0.4))),
+            None if busy => this.child(Spinner::new().small()),
+            None => this.child(
+                div().text_size(width * 0.4).line_height(width).text_color(t.soft).child(initial),
+            ),
+        })
+}
 
 /// A quiet button with only an icon. `label` is its tooltip and its accessible name.
 pub fn icon_button(

@@ -10,7 +10,17 @@ use serde_json::{Value, json};
 use super::{CREATE_COVER, Tool, ToolContext, ToolOutput, chapter_by_number, parse};
 use crate::{events::Change, text::insert_image};
 
-async fn draw(context: &ToolContext<'_>, prompt: &str, shape: ImageShape) -> Result<ImageMeta> {
+/// A picture that was paid, before it belongs to the book.
+pub(crate) struct Picture {
+    pub bytes: Vec<u8>,
+    pub model: String,
+}
+
+pub(crate) async fn picture(
+    context: &ToolContext<'_>,
+    prompt: &str,
+    shape: ImageShape,
+) -> Result<Picture> {
     let (prompt, style) = (prompt.trim(), context.settings.image_style.trim());
     if prompt.is_empty() {
         return Err(Error::Invalid("prompt is empty".into()));
@@ -24,14 +34,20 @@ async fn draw(context: &ToolContext<'_>, prompt: &str, shape: ImageShape) -> Res
     let request = ImageRequest { model: model.clone(), prompt: full, shape };
     let image = context.images.generate(request).await?;
     context.charge(model, image.usage);
+    Ok(Picture { bytes: image.bytes, model: model.clone() })
+}
+
+async fn draw(context: &ToolContext<'_>, prompt: &str, shape: ImageShape) -> Result<ImageMeta> {
+    let image = picture(context, prompt, shape).await?;
     context.prepare_change()?;
-    context.library.add_image(context.book, &image.bytes, prompt, model)
+    context.library.add_image(context.book, &image.bytes, prompt, &image.model)
 }
 
 pub struct IllustrateChapter;
 
 #[derive(Deserialize)]
 struct IllustrateArgs {
+    #[serde(deserialize_with = "super::number")]
     chapter: usize,
     prompt: String,
     #[serde(default)]
@@ -44,7 +60,7 @@ struct IllustrateArgs {
 impl Tool for IllustrateChapter {
     fn spec(&self) -> ToolSpec {
         ToolSpec {
-            name: "illustrate_chapter",
+            name: super::ILLUSTRATE_CHAPTER,
             description: "Generate an illustration and place it in a chapter. Costs money: one per request unless asked otherwise.",
             parameters: json!({
                 "type": "object",

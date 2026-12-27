@@ -75,6 +75,62 @@ fn sse(events: &[Value]) -> ResponseTemplate {
     ResponseTemplate::new(200).set_body_raw(body, "text/event-stream")
 }
 
+#[tokio::test]
+async fn calls_are_told_apart_without_good_numbers() {
+    let call = |id: &str, name: &str, text: &str| {
+        json!({"choices": [{"delta": {"tool_calls": [
+            {"index": 0, "id": id, "function": {"name": name, "arguments": text}}
+        ]}}]})
+    };
+    let mut bare = call("", "third", "{}");
+    let entry = &mut bare["choices"][0]["delta"]["tool_calls"][0];
+    entry["index"] = json!(7);
+    let events = [
+        call("a", "first", "{\"x\":"),
+        call("a", "first", "1}"),
+        call("b", "second", "{\"y\":"),
+        json!({"choices": [{"delta": {"tool_calls": [{"index": 0, "function": {"arguments": "2}"}}]}}]}),
+        bare,
+        json!({"choices": [{"delta": {}, "finish_reason": "tool_calls"}]}),
+    ];
+    let server = MockServer::start().await;
+    let (completion, _) = chat(&server, sse(&events)).await;
+    let calls: Vec<_> = completion
+        .unwrap()
+        .tool_calls
+        .into_iter()
+        .map(|call| (call.id, call.name, call.arguments))
+        .collect();
+    let expected =
+        [("a", "first", "{\"x\":1}"), ("b", "second", "{\"y\":2}"), ("call_2", "third", "{}")];
+    assert_eq!(calls, expected.map(|(id, name, text)| (id.into(), name.into(), text.into())));
+}
+
+#[tokio::test]
+async fn an_answer_broken_off_is_a_failure_and_its_cost_can_be_asked() {
+    let events = [
+        json!({"id": "gen-1", "choices": [{"delta": {"content": "On"}}]}),
+        json!({"id": "gen-1", "choices": [{"delta": {}, "finish_reason": "error"}]}),
+    ];
+    let server = MockServer::start().await;
+    let (completion, seen) = chat(&server, sse(&events)).await;
+    assert!(matches!(completion, Err(Error::Provider(_))));
+    assert_eq!(seen[0], StreamEvent::Accepted { id: "gen-1".into() });
+
+    assert_eq!(client(&server).spent("gen-1").await.unwrap(), None, "not known yet");
+    let data = json!({"data": {"total_cost": 0.002, "native_tokens_prompt": 900,
+        "native_tokens_completion": 40, "native_tokens_cached": null, "cancelled": true}});
+    Mock::given(method("GET"))
+        .and(path("/generation"))
+        .and(query_param("id", "gen-1"))
+        .and(header("Authorization", "Bearer test-key"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(data))
+        .mount(&server)
+        .await;
+    let usage = client(&server).spent("gen-1").await.unwrap().unwrap();
+    assert_eq!((usage.cost, usage.input_tokens, usage.output_tokens), (0.002, 900, 40));
+}
+
 async fn chat(
     server: &MockServer,
     response: ResponseTemplate,
@@ -178,8 +234,9 @@ async fn generates_images_with_supported_parameters_only() {
     let server = MockServer::start().await;
     Mock::given(path("/images/models"))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({"data": [
-            {"id": "x/draw", "name": "Draw", "supported_parameters": {"aspect_ratio": {"type": "enum", "values": ["1:1", "3:4"]}}},
+            {"id": "x/draw", "name": "Draw", "supported_parameters": {"aspect_ratio": {"type": "enum", "values": ["1:1", "3:4"]}, "input_references": {"type": "range", "min": 0, "max": 4}}},
             {"id": "x/vector", "name": "Vector", "supported_parameters": {"aspect_ratio": {"type": "enum", "values": ["1:1"]}, "output_format": {"type": "enum", "values": ["svg"]}}},
+            {"id": "x/edit", "name": "Edit", "supported_parameters": {"aspect_ratio": {"type": "enum", "values": ["1:1"]}, "input_references": {"type": "range", "min": 1, "max": 8}}},
             {"id": "x/erase", "name": "Erase", "supported_parameters": {"n": {"type": "range"}}},
         ]})))
         .expect(1)
@@ -223,6 +280,11 @@ async fn generates_images_with_supported_parameters_only() {
     let requests = server.received_requests().await.unwrap();
     let sent: Value = requests.last().unwrap().body_json().unwrap();
     assert_eq!(sent["aspect_ratio"], "3:4");
+    // A model that needs a picture to start from is never asked, even if it was chosen.
+    let edit =
+        ImageRequest { model: "x/edit".into(), prompt: "a lamp".into(), shape: ImageShape::Square };
+    assert_eq!(client.generate(edit).await.unwrap_err().code(), "cannot_draw");
+    assert_eq!(server.received_requests().await.unwrap().len(), requests.len());
     assert!(sent.get("output_format").is_none());
 }
 

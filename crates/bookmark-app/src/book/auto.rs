@@ -16,7 +16,7 @@ use gpui_component::{
     menu::{DropdownMenu as _, PopupMenuItem},
 };
 
-use super::{BookView, layout::spread_of, writer::Outcome};
+use super::{BookView, writer::Outcome};
 use crate::{
     dialogs::{inform, report},
     i18n::describe_code,
@@ -69,6 +69,8 @@ impl BookView {
         self.book.auto = AutoStory { on: true, ..AutoStory::default() };
         self.book.finished = false;
         self.reply = false;
+        // The author who asks for more sees it begin, even if they are still on the first page.
+        self.eager = !self.book.chapters.is_empty();
         if self.book.chapters.is_empty() && self.run.is_none() {
             self.begin("", window, cx);
         }
@@ -81,6 +83,7 @@ impl BookView {
             return;
         }
         self.book.auto = AutoStory::default();
+        self.eager = false;
         self.stalled = None;
         if self.is_writing_ahead() {
             self.stop(cx);
@@ -107,15 +110,15 @@ impl BookView {
         }
         inform(tr!("auto.wished"), window, cx);
         self.stalled = None;
+        self.eager = true;
         self.reload(cx);
         true
     }
 
     /// Pages written after those on screen.
     fn pages_ahead(&self, cx: &gpui::App) -> usize {
-        let stage = self.stage.read(cx);
         let last = self.book.chapters.iter().rposition(|chapter| chapter.word_count > 0);
-        last.map_or(0, |last| stage.layout().pages_after(stage.spread(), last))
+        last.map_or(0, |last| self.stage.read(cx).pages_after(last))
     }
 
     /// Has the next part written if the reader gets close to the last page.
@@ -132,7 +135,7 @@ impl BookView {
         if !self.book.auto.on
             || waits
             || self.book.chapters.is_empty()
-            || self.pages_ahead(cx) >= PAGES_AHEAD
+            || (!self.eager && self.pages_ahead(cx) >= PAGES_AHEAD)
         {
             return;
         }
@@ -148,6 +151,7 @@ impl BookView {
         };
         let ai = settings(cx).ai.clone();
         self.launch(guard, request, ai, cx);
+        self.eager = false;
         if let Some(run) = &mut self.run {
             run.ahead = true;
         }
@@ -163,11 +167,13 @@ impl BookView {
         // wants to do something else, and will let it go on.
         if matches!(outcome, Outcome::Failed(_)) {
             self.stalled = Some(outcome);
+            self.show_prompt(cx);
         }
         if let Some(checkpoint) = self.undoing.take()
             && let Err(error) = services(cx).library.restore(&self.book.id, &checkpoint)
         {
             self.stalled = Some(Outcome::Failed(error.code().into()));
+            self.show_prompt(cx);
         }
         self.reload(cx);
     }
@@ -180,12 +186,11 @@ impl BookView {
         };
         let stage = self.stage.read(cx);
         let layout = stage.layout();
-        let first = layout.first_page(0).map(spread_of);
-        if let Some(first) = first
+        if let Some(first) = layout.first_page(0)
             && layout.index_of(&draft.chapter) == Some(0)
-            && stage.spread() < first
+            && stage.is_before_text()
         {
-            self.stage.update(cx, |stage, cx| stage.go(first, cx));
+            self.stage.update(cx, |stage, cx| stage.go_to_page(first, cx));
         }
     }
 

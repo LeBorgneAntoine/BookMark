@@ -14,6 +14,11 @@ macro_rules! choice {
 choice!(Theme { Graphite, Midnight, Light, System });
 choice!(Accent { Neutral, Blue, Green, Amber, Rose, Violet });
 choice!(Paper { Ivory, White, Sepia, Slate });
+choice!(
+    /// How a book is read: on its pages, in one long column, or on two pages as large as the
+    /// screen.
+    Reader { Book, Scroll, Full }
+);
 choice!(Margins { Normal, Narrow, Wide });
 choice!(ParagraphStyle { Indented, Spaced });
 choice!(PageTurn { Curl, Flat, Instant });
@@ -68,6 +73,11 @@ pub struct BookSettings {
     pub turn_speed: TurnSpeed,
     /// Turn pages automatically while an agent writes.
     pub follow_writing: bool,
+    pub reader: Reader,
+    /// Size of the text while it scrolls.
+    pub scroll_size: u32,
+    /// Size of the text on pages that fill the screen.
+    pub full_size: u32,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -86,6 +96,10 @@ pub struct AiSettings {
     pub offer_directions: bool,
     /// Has each new chapter read again, for remarks.
     pub second_reader: bool,
+    /// Draws a portrait of every new character.
+    pub portraits: bool,
+    /// Has a chapter read to say why its characters are there, when the reader asks who is.
+    pub cast_notes: bool,
     /// Empty to use the writer's.
     pub reader_model: String,
     /// Past conversation entries sent with each request.
@@ -130,6 +144,9 @@ impl Default for BookSettings {
             page_turn: PageTurn::default(),
             turn_speed: TurnSpeed::default(),
             follow_writing: true,
+            reader: Reader::default(),
+            scroll_size: 24,
+            full_size: 26,
         }
     }
 }
@@ -145,6 +162,8 @@ impl Default for AiSettings {
             web_search: true,
             offer_directions: true,
             second_reader: false,
+            portraits: true,
+            cast_notes: true,
             reader_model: String::new(),
             history_length: 12,
             instructions: String::new(),
@@ -169,6 +188,8 @@ impl Settings {
     pub fn normalized(mut self) -> Self {
         self.appearance.interface_scale = self.appearance.interface_scale.clamp(80, 140);
         self.book.font_size = self.book.font_size.clamp(12, 26);
+        self.book.scroll_size = self.book.scroll_size.clamp(16, 48);
+        self.book.full_size = self.book.full_size.clamp(16, 60);
         self.book.line_height = self.book.line_height.clamp(120, 220);
         self.ai.temperature =
             self.ai.temperature.filter(|t| t.is_finite()).map(|t| t.clamp(0.0, 2.0));
@@ -197,10 +218,13 @@ mod tests {
     fn out_of_range_values_are_clamped() {
         let mut settings = Settings::default();
         settings.book.font_size = 900;
+        settings.book.scroll_size = 0;
+        settings.book.full_size = 99;
         settings.ai.temperature = Some(9.0);
         settings.ai.max_steps = 0;
         let settings = settings.normalized();
         assert_eq!(settings.book.font_size, 26);
+        assert_eq!((settings.book.scroll_size, settings.book.full_size), (16, 60));
         assert_eq!(settings.ai.temperature, Some(2.0));
         assert_eq!(settings.ai.max_steps, 2);
     }

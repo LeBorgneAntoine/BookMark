@@ -34,6 +34,9 @@ impl ImageModel for OpenRouter {
         // Models differ in the parameters they accept, so ask only for what this one lists.
         let entries = self.image_entries().await?;
         if let Some(entry) = entries.iter().find(|entry| entry.id == request.model) {
+            if !entry.can_illustrate() {
+                return Err(Error::CannotDraw(request.model));
+            }
             if let Some(ratio) =
                 entry.values("aspect_ratio").and_then(|r| aspect_ratio(request.shape, &r))
             {

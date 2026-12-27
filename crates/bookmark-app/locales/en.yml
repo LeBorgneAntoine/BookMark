@@ -84,6 +84,19 @@ contents:
   delete_title: "Delete the chapter “%{title}”?"
   delete_text: Its text leaves the book.
   deleted: The chapter was deleted.
+cast:
+  title: Who is here
+  named: Also mentioned
+  empty: Nobody to show here
+  empty_hint: "The characters of the pages you are reading appear here. The AI remembers them as it writes, and you can add your own to the story memory."
+  reading: Reading the chapter to say why they are here…
+  failed: "Why they are here could not be told. %{reason}"
+portrait:
+  draw: Draw a portrait
+  draw_hint: The illustrator chosen in the settings draws it from what you wrote. Each portrait costs one picture.
+  redraw: Draw again
+  remove: Remove the portrait
+  from_notes: Drawn from the line and the details below, once saved.
 context:
   title: Story memory
   add: Add to memory
@@ -126,6 +139,11 @@ context:
       one: Note
       many: Notes
 book:
+  smaller: Smaller text
+  larger: Larger text
+  scroll: Scrolling view with larger text
+  full: Full-screen book
+  leave_full: Leave full screen
   menu: Book and cover
   begin: Let the AI begin this book
   edit: Edit the text
@@ -242,6 +260,14 @@ talk:
   cost: "%{amount} spent"
   undo: Undo these changes
   undone: The book is back as it was before.
+  redo: "Put the changes back"
+  redone: "The changes are back in the book."
+  again: "Send the same request again. What it changed is taken back first."
+  edit: "Edit and send again"
+  copy: "Copy"
+  stopped: "You stopped the AI."
+  taken_back: "Taken back"
+  unchanged: "Book unchanged"
   clear: Clear the conversation
   clear_title: Clear the conversation?
   clear_text: The AI forgets what was said. Your book and the story memory do not change.
@@ -283,6 +309,14 @@ appearance:
   reduce_motion: Reduce animations
   reduce_motion_hint: Pages and panels change at once.
 reading:
+  reader: Reader
+  view: View
+  view_hint: On the pages of a book, in one column as wide as the window, or on two pages that fill the screen.
+  book: Book
+  scroll: Scrolling
+  scroll_size: Text size while scrolling
+  full: Full screen
+  full_size: Text size on the full screen
   text: Text
   font: Font
   size: Text size
@@ -320,6 +354,10 @@ reading:
   sample_title: The Lamp Room
   sample: "The keeper climbed the last steps slowly, one hand on the cold rail. Below him the sea had gone quiet, the way it does before it changes its mind.\n\nHe had lit this lamp every evening for thirty-one years. Tonight, for the first time, someone had lit it before him.\n\n“You are late,” said a voice behind the glass.\n\nHe did not turn round. There are voices one recognises without having ever heard them, and this one had been waiting for him since the winter of the wreck."
 ai:
+  portraits: Portraits of the characters
+  portraits_hint: The illustrator chosen above draws every new character, yours and the AI’s. Each portrait costs one picture.
+  cast: Say why characters are here
+  cast_hint: "When “Who is here” is open, the writer reads the chapter once to explain it. Without it, the panel quotes the text."
   account: OpenRouter account
   key: API key
   key_hint: Kept in the Windows credential manager and only ever sent to OpenRouter.
@@ -509,7 +547,9 @@ errors:
   missing_api_key: Add your OpenRouter key to let the AI write.
   unauthorized: OpenRouter refused the key. Check it in the settings.
   payment_required: Your OpenRouter account has no credit left.
+  cannot_draw: The illustrator you chose cannot draw from a description. Choose another one in Settings › Artificial intelligence.
   refused: The model refused this request. Word it differently or choose another model.
   rate_limited: Too many requests. Wait a little and try again.
   network: OpenRouter cannot be reached. Check your connection.
+  no_answer: "The model thought about it but wrote nothing. Try again, or choose another model."
   provider: The model did not answer correctly. Try again or choose another one.

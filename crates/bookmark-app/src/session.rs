@@ -2,11 +2,24 @@
 
 use std::{collections::HashMap, path::PathBuf, time::Duration};
 
-use bookmark_core::id::BookId;
+use bookmark_core::id::{BookId, ChapterId};
 use gpui::{App, Bounds, Global, Pixels, Task, Window, WindowBounds, point, px, size};
 use serde::{Deserialize, Serialize};
 
 use crate::services::services;
+
+/// Where a reader is in a book, whichever way it is shown.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Place {
+    /// These words come first on screen.
+    Text { chapter: ChapterId, at: usize },
+    /// After the last chapter.
+    End,
+    /// A spread without a word of the story. All places were kept like this once.
+    #[serde(untagged)]
+    Page(i32),
+}
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -14,8 +27,8 @@ struct Session {
     /// Left, top, width and height.
     window: Option<[f32; 4]>,
     maximized: bool,
-    /// Last spread read, by book.
-    places: HashMap<String, i32>,
+    /// By book.
+    places: HashMap<String, Place>,
 }
 
 pub struct SessionStore {
@@ -107,7 +120,9 @@ pub fn settle_window(window: &Window, cx: &mut App) {
 pub fn remember_window(window: &Window, cx: &mut App) {
     let (bounds, maximized): (Bounds<Pixels>, bool) = match window.window_bounds() {
         WindowBounds::Windowed(bounds) => (bounds, false),
-        WindowBounds::Maximized(bounds) | WindowBounds::Fullscreen(bounds) => (bounds, true),
+        WindowBounds::Maximized(bounds) => (bounds, true),
+        // Only for as long as a book fills the screen.
+        WindowBounds::Fullscreen(_) => return,
     };
     let Some(drift) = cx.global::<SessionStore>().drift else { return };
     let bounds = values(bounds);
@@ -117,12 +132,31 @@ pub fn remember_window(window: &Window, cx: &mut App) {
     });
 }
 
-pub fn place(book: &BookId, cx: &App) -> Option<i32> {
-    cx.global::<SessionStore>().session.places.get(book.as_str()).copied()
+pub fn place(book: &BookId, cx: &App) -> Option<Place> {
+    cx.global::<SessionStore>().session.places.get(book.as_str()).cloned()
 }
 
-pub fn remember_place(book: &BookId, spread: i32, cx: &mut App) {
+pub fn remember_place(book: &BookId, place: Place, cx: &mut App) {
     change(cx, |session| {
-        session.places.insert(book.as_str().to_owned(), spread);
+        session.places.insert(book.as_str().to_owned(), place);
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn places_kept_by_earlier_versions_are_still_known() {
+        let session: Session =
+            serde_json::from_str(r#"{"maximized":true,"places":{"a":7,"b":-1}}"#).unwrap();
+        assert_eq!(session.places["a"], Place::Page(7));
+        let chapter = ChapterId::new();
+        for place in [Place::Text { chapter, at: 40 }, Place::End, Place::Page(2)] {
+            let places = HashMap::from([("a".to_owned(), place)]);
+            let session = Session { places, ..Session::default() };
+            let json = serde_json::to_string(&session).unwrap();
+            assert_eq!(serde_json::from_str::<Session>(&json).unwrap(), session);
+        }
+    }
 }

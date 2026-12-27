@@ -7,7 +7,7 @@ use bookmark_core::{
         TextModel, WebSearch,
     },
     book::Book,
-    conversation::{ActionRecord, ConversationEntry},
+    conversation::{ActionRecord, ConversationEntry, Interruption, Subject},
     id::{BookId, ChapterId},
     ports::ExpenseStore,
     settings::AiSettings,
@@ -17,16 +17,22 @@ use serde_json::Value;
 use tokio_util::sync::CancellationToken;
 
 use crate::{
+    args,
     auto::AUTO_SKILL,
     beginning::{Beginning, START_BOOK},
     crossroads,
     draft::Drafts,
     events::{AgentEvent, Change},
+    insist,
     prompt::{self, Material},
     review::{REVIEW_SKILL, Review},
     skills::SkillRegistry,
     tools::{self, CREATE_COVER, Ledger, OFFER_DIRECTIONS, Tool, ToolContext},
+    unsettled::Unsettled,
 };
+
+/// Answers lost to the output limit before the run gives up: the next would be lost too.
+const MOST_LOST: usize = 3;
 
 const RETRY_DELAYS: [Duration; 2] = [Duration::from_secs(2), Duration::from_secs(6)];
 
@@ -70,7 +76,25 @@ pub(crate) struct Transcript {
     pub(crate) actions: Vec<ActionRecord>,
 }
 
+impl Transcript {
+    /// Whether the author gets neither a word nor a change.
+    fn is_empty(&self) -> bool {
+        self.text.trim().is_empty()
+            && !self.actions.iter().any(|action| action.ok && tools::changes_book(&action.tool))
+    }
+}
+
 impl End {
+    fn interruption(&self) -> Option<Interruption> {
+        match self {
+            Self::Finished { step_limit_reached } => {
+                step_limit_reached.then_some(Interruption::StepLimit)
+            }
+            Self::Cancelled => Some(Interruption::Stopped),
+            Self::Failed(error) => Some(Interruption::Failed(error.code().into())),
+        }
+    }
+
     fn event(self, cost: f64) -> AgentEvent {
         match self {
             Self::Finished { step_limit_reached } => {
@@ -95,9 +119,27 @@ impl Agent {
         Self { library, text, images, web, expenses, tools: tools::all() }
     }
 
+    pub(crate) fn context<'a>(
+        &'a self,
+        book: &'a BookId,
+        settings: &'a AiSettings,
+        skills: &'a SkillRegistry,
+    ) -> ToolContext<'a> {
+        ToolContext {
+            library: &self.library,
+            images: self.images.as_ref(),
+            web: self.web.as_ref(),
+            settings,
+            skills,
+            book,
+            expenses: self.expenses.as_ref(),
+            ledger: Ledger::default(),
+        }
+    }
+
     /// Carries out one request, reporting progress through `emit`. The last event is
-    /// always `Finished`, `Cancelled` or `Failed`. Whatever was done is recorded in the
-    /// conversation, with a checkpoint to undo it.
+    /// always `Finished`, `Cancelled` or `Failed`. The request is always recorded in the
+    /// conversation, with what came out of it, what it cost, and a checkpoint to undo it.
     pub async fn run(
         &self,
         request: RunRequest,
@@ -106,16 +148,7 @@ impl Agent {
         cancel: &CancellationToken,
         emit: Emit<'_>,
     ) {
-        let context = ToolContext {
-            library: &self.library,
-            images: self.images.as_ref(),
-            web: self.web.as_ref(),
-            settings,
-            skills,
-            book: &request.book,
-            expenses: self.expenses.as_ref(),
-            ledger: Ledger::default(),
-        };
+        let context = self.context(&request.book, settings, skills);
         if request.skill.as_deref() == Some(AUTO_SKILL) {
             let end = self.write_ahead(&context, cancel, emit).await.unwrap_or_else(End::Failed);
             emit(end.event(context.ledger.cost()));
@@ -130,20 +163,21 @@ impl Agent {
         let end = end.unwrap_or_else(End::Failed);
 
         let cost = context.ledger.cost();
-        let checkpoint = context.ledger.checkpoint();
-        // A request that failed before doing anything can simply be sent again.
-        let worth_recording =
-            !matches!(end, End::Failed(_)) || checkpoint.is_some() || !transcript.text.is_empty();
-        if worth_recording {
-            let mut reply = ConversationEntry::assistant(transcript.text.trim());
-            reply.actions = transcript.actions;
-            reply.sources = context.ledger.sources();
-            reply.checkpoint = checkpoint;
-            reply.cost = cost;
-            let turn = vec![ConversationEntry::user(request.prompt.trim()), reply];
-            if let Err(error) = self.library.record_turn(&request.book, turn) {
-                tracing::error!(%error, "the conversation could not be saved");
-            }
+        let mut reply = ConversationEntry::assistant(transcript.text.trim());
+        reply.actions = transcript.actions;
+        reply.sources = context.ledger.sources();
+        reply.checkpoint = context.ledger.checkpoint();
+        reply.cost = cost;
+        reply.interruption = end.interruption();
+        let mut asked = ConversationEntry::user(request.prompt.trim());
+        asked.subject = Some(Subject {
+            chapter: request.chapter.clone(),
+            selection: request.selection.clone(),
+            surroundings: request.surroundings.clone(),
+            skill: request.skill.clone(),
+        });
+        if let Err(error) = self.library.record_turn(&request.book, vec![asked, reply]) {
+            tracing::error!(%error, "the conversation could not be saved");
         }
         emit(end.event(cost));
     }
@@ -185,6 +219,8 @@ impl Agent {
         // The chapter is written and only directions are missing. Nothing that goes wrong from
         // here on may look like a failure of the chapter.
         let mut offering = false;
+        let mut insisted = false;
+        let mut lost = 0;
         for _ in 0..context.settings.max_steps {
             let book = context.load_book()?;
             let mut drafts = Drafts::default();
@@ -251,8 +287,18 @@ impl Agent {
                         &self.library.context(&request.book)?,
                         drew_cover,
                     ),
+                    None if !insisted => {
+                        let skill = request.skill.as_deref();
+                        let reminder =
+                            insist::reminder(&completion, transcript, &request.prompt, skill);
+                        insisted = reminder.is_some();
+                        reminder.map(str::to_owned)
+                    }
                     None => None,
                 };
+                if reminder.is_none() && transcript.is_empty() {
+                    return Ok(End::Failed(Error::NoAnswer));
+                }
                 // Before the directions: once those are on the page, they can be followed.
                 if reminder.is_none()
                     && context.settings.second_reader
@@ -283,12 +329,26 @@ impl Agent {
             let cut_off = completion.finish == FinishReason::Length;
             let calls = completion.tool_calls.clone();
             messages.push(Message::Assistant(completion));
-            for call in calls {
+            for (index, call) in calls.into_iter().enumerate() {
+                let arguments = args::read(&call.arguments);
+                // A long text is worth more than the quotation mark missing at its end.
+                let salvaged = match &arguments {
+                    Err(_) => drafts.salvage(index, &self.library, &request.book)?,
+                    Ok(_) => None,
+                };
+                let partial =
+                    salvaged.as_ref().and_then(|args| args["content"].as_str()).map(partial);
+                let arguments = salvaged.map_or(arguments, Ok);
                 let result = tokio::select! {
                     biased;
-                    () = cancel.cancelled() => return Ok(End::Cancelled),
-                    result = self.call_tool(&call.name, &call.arguments, context, offering) => result,
+                    () = cancel.cancelled() => {
+                        // What was written before the author stopped is paid, and theirs.
+                        rescue(drafts, context, &context.load_book()?, emit)?;
+                        return Ok(End::Cancelled);
+                    }
+                    result = self.call_tool(&call.name, arguments, context, offering) => result,
                 };
+                drafts.forget(index);
                 let content = match result {
                     Ok(output) => {
                         transcript.actions.push(ActionRecord {
@@ -304,7 +364,7 @@ impl Agent {
                             target: output.target,
                             ok: true,
                         });
-                        output.content
+                        partial.unwrap_or(output.content)
                     }
                     Err(error) => {
                         tracing::warn!(tool = %call.name, %error, "tool failed");
@@ -323,6 +383,11 @@ impl Agent {
                             return Ok(End::Failed(error));
                         }
                         if cut_off {
+                            lost += 1;
+                            if lost == MOST_LOST {
+                                let reason = "every text was longer than an answer may be";
+                                return Ok(End::Failed(Error::Provider(reason.into())));
+                            }
                             "Error: your answer hit the output limit, so these arguments are \
                              incomplete and nothing was saved. Write the text in shorter parts \
                              with append_to_chapter."
@@ -392,29 +457,44 @@ impl Agent {
                 StreamEvent::ToolCallStarted { name, .. } => {
                     emit(AgentEvent::ToolStarted { tool: name.clone() });
                 }
-                StreamEvent::ToolCallArguments { .. } => {}
+                StreamEvent::Accepted { .. } | StreamEvent::ToolCallArguments { .. } => {}
             }
             if let Some(prose) = drafts.observe(&event, book) {
                 emit(prose);
             }
         };
-        self.stream(request, &mut sink).await
+        self.stream(request, &book.id, &mut sink).await
     }
 
     /// One model call, repeated after a temporary failure if nothing was shown yet.
     pub(crate) async fn stream(
         &self,
         request: ChatRequest,
+        book: &BookId,
         sink: StreamSink<'_>,
     ) -> Result<Completion> {
         let mut delays = RETRY_DELAYS.iter();
         loop {
             let mut started = false;
+            let mut unsettled = Unsettled {
+                text: self.text.clone(),
+                expenses: self.expenses.clone(),
+                book: book.clone(),
+                model: request.model.clone(),
+                id: None,
+            };
             let mut watched = |event: StreamEvent| {
-                started = true;
-                sink(event);
+                if let StreamEvent::Accepted { id } = event {
+                    unsettled.id = Some(id);
+                } else {
+                    started = true;
+                    sink(event);
+                }
             };
             let result = self.text.complete(request.clone(), &mut watched).await;
+            if result.is_ok() {
+                unsettled.settle();
+            }
             match (result, delays.next()) {
                 (Err(Error::RateLimited | Error::Network(_)), Some(delay)) if !started => {
                     tokio::time::sleep(*delay).await;
@@ -427,7 +507,7 @@ impl Agent {
     async fn call_tool(
         &self,
         name: &str,
-        arguments: &str,
+        arguments: Result<Value>,
         context: &ToolContext<'_>,
         offering: bool,
     ) -> Result<tools::ToolOutput> {
@@ -440,11 +520,19 @@ impl Agent {
             .iter()
             .find(|tool| tool.spec().name == name && tool.is_available(context.settings))
             .ok_or_else(|| Error::Invalid(format!("there is no tool named {name}")))?;
-        let arguments = if arguments.trim().is_empty() { "{}" } else { arguments };
-        let arguments: Value = serde_json::from_str(arguments)
-            .map_err(|error| Error::Invalid(format!("arguments are not valid JSON: {error}")))?;
-        tool.run(context, arguments).await
+        tool.run(context, arguments?).await
     }
+}
+
+/// What to tell a model whose text was saved although it was cut short.
+fn partial(saved: &str) -> String {
+    let start = saved.char_indices().rev().nth(200).map_or(0, |(at, _)| at);
+    format!(
+        "Your answer was cut short. What had arrived is saved in the chapter, and ends with \
+         these words:\n\n…{}\n\nIf the text is not finished, go on right after them with \
+         append_to_chapter, in shorter parts. Do not repeat anything.",
+        &saved[start..]
+    )
 }
 
 fn rescue(drafts: Drafts, context: &ToolContext<'_>, book: &Book, emit: Emit<'_>) -> Result<()> {

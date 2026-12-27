@@ -163,6 +163,8 @@ impl Passage {
         let from = self.from.map(Ok).unwrap_or_else(|| Err(library.clone()));
         let id = self.id().clone();
         let stage = self.book.read(cx).stage().clone();
+        // A text that scrolls covers the book, or lets it go.
+        let uncovered = stage.read(cx).uncovered();
         let place = {
             let stage = stage.clone();
             // Known only once both views are laid out.
@@ -192,6 +194,7 @@ impl Passage {
             .absolute()
             .inset_0()
             .size_full()
+            .opacity(uncovered)
             .child(
                 canvas(
                     |_, _, _| (),

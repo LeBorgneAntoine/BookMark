@@ -6,6 +6,36 @@
 
 use std::collections::HashMap;
 
+use bookmark_core::{Error, Result};
+use serde_json::Value;
+
+/// Reads complete arguments. Small models put real line breaks inside JSON strings, where
+/// they are not allowed.
+pub fn read(arguments: &str) -> Result<Value> {
+    let arguments = if arguments.trim().is_empty() { "{}" } else { arguments };
+    serde_json::from_str(arguments)
+        .or_else(|error| serde_json::from_str(&with_breaks_escaped(arguments)).map_err(|_| error))
+        .map_err(|error| Error::Invalid(format!("arguments are not valid JSON: {error}")))
+}
+
+fn with_breaks_escaped(json: &str) -> String {
+    let mut text = String::with_capacity(json.len());
+    let (mut in_string, mut escaped) = (false, false);
+    for c in json.chars() {
+        match c {
+            '\n' if in_string => text.push_str("\\n"),
+            '\t' if in_string => text.push_str("\\t"),
+            c if in_string && c.is_control() => {}
+            c => text.push(c),
+        }
+        if c == '"' && !escaped {
+            in_string = !in_string;
+        }
+        escaped = c == '\\' && !escaped;
+    }
+    text
+}
+
 #[derive(Default)]
 pub struct PartialArgs {
     fields: HashMap<String, String>,
@@ -204,6 +234,14 @@ mod tests {
                 assert_eq!(args.get("tags"), None);
             }
         }
+    }
+
+    #[test]
+    fn real_line_breaks_in_a_text_are_accepted() {
+        let value = read("{\n\"content\": \"One.\r\n\n\\\"Two\\\"\tthree\"\n}").unwrap();
+        assert_eq!(value["content"], "One.\n\n\"Two\"\tthree");
+        assert_eq!(read(" ").unwrap(), json!({}));
+        assert!(read("{\"content\": \"One").is_err());
     }
 
     #[test]

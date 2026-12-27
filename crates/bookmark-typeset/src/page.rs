@@ -71,9 +71,62 @@ pub struct Page {
     pub(crate) lines: Vec<Placed>,
     /// Width of the text area.
     pub(crate) width: f32,
+    /// Height of a strip of scrolling text. Pages of a book are all the same: 0.
+    pub(crate) height: f32,
 }
 
 impl Page {
+    pub fn height(&self) -> f32 {
+        self.height
+    }
+
+    /// Whether this is the same text on the same lines, only larger or smaller.
+    pub fn is_set_like(&self, other: &Self) -> bool {
+        let ratio = self.width / other.width.max(1.0);
+        let same = |(a, b): (&Placed, &Placed)| {
+            let words = |placed: &Placed| match &placed.line.content {
+                Content::Text { glyphs, .. } => {
+                    glyphs.first().zip(glyphs.last()).map(|(a, b)| (a.source.start, b.source.end))
+                }
+                _ => None,
+            };
+            words(a) == words(b) && (a.y - b.y * ratio).abs() < 1.5
+        };
+        self.lines.len() == other.lines.len() && self.lines.iter().zip(&other.lines).all(same)
+    }
+
+    /// Lines of the manuscript, with the part of it each one shows.
+    fn written(&self) -> impl DoubleEndedIterator<Item = (&Placed, Range<usize>)> {
+        self.lines.iter().filter(|placed| placed.block.is_some()).filter_map(|placed| {
+            let Content::Text { glyphs, .. } = &placed.line.content else { return None };
+            let (first, last) = (glyphs.first()?, glyphs.last()?);
+            let range = placed.origin + first.source.start..placed.origin + last.source.end;
+            Some((placed, range))
+        })
+    }
+
+    /// The part of the manuscript printed between two heights.
+    pub fn text_between(&self, top: f32, bottom: f32) -> Option<Range<usize>> {
+        let mut seen = self.written().filter(|(placed, _)| {
+            placed.y + placed.line.height * 0.6 > top
+                && placed.y + placed.line.height * 0.4 < bottom
+        });
+        let (_, first) = seen.next()?;
+        let end = seen.next_back().map_or(first.end, |(_, last)| last.end);
+        Some(first.start..end.max(first.end))
+    }
+
+    /// The part of the manuscript on this page.
+    pub fn text(&self) -> Option<Range<usize>> {
+        self.text_between(f32::MIN, f32::MAX)
+    }
+
+    /// How far down the line that shows a position is.
+    pub fn height_of(&self, position: usize) -> Option<f32> {
+        let before = self.written().take_while(|(_, range)| range.start <= position);
+        before.last().map(|(placed, _)| placed.y)
+    }
+
     /// Position in the manuscript closest to a point.
     pub fn position_at(&self, x: f32, y: f32) -> Option<usize> {
         let texts =
@@ -129,7 +182,9 @@ impl Page {
 
     /// Where the text stops.
     pub fn bottom(&self) -> f32 {
-        self.lines.last().map_or(0.0, |placed| placed.y + placed.line.height)
+        let printed = |placed: &&Placed| !matches!(placed.line.content, Content::Space);
+        let last = self.lines.iter().rfind(printed);
+        last.map_or(0.0, |placed| placed.y + placed.line.height)
     }
 
     /// The part of the page a block takes.
@@ -179,7 +234,8 @@ impl Page {
     /// Whether drawing `other` would give the same image. Only recognises lines that come
     /// from the typesetter's cache, so it can answer no for equal pages.
     pub fn is_same(&self, other: &Self) -> bool {
-        self.lines.len() == other.lines.len()
+        self.height == other.height
+            && self.lines.len() == other.lines.len()
             && self
                 .lines
                 .iter()

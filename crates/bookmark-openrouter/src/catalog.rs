@@ -107,13 +107,17 @@ impl ImageModelEntry {
         Some(values.into_iter().flatten().filter_map(Value::as_str).collect())
     }
 
-    /// Leaves out single-purpose tools (background removal, panoramas) and models that
-    /// only draw vectors, which BookMark does not store.
-    fn can_illustrate(&self) -> bool {
+    /// Whether it generates a picture from words alone. Leaves out single-purpose tools
+    /// (background removal, panoramas), models that only rework a picture they are given,
+    /// and those that only draw vectors, which BookMark does not store.
+    pub fn can_illustrate(&self) -> bool {
         let raster = self.values("output_format").is_none_or(|f| {
             f.is_empty() || f.iter().any(|f| matches!(*f, "png" | "jpeg" | "webp"))
         });
-        raster && self.supported_parameters.contains_key("aspect_ratio")
+        let references = self.supported_parameters.get("input_references");
+        let least = references.and_then(|range| range.get("min")).and_then(Value::as_f64);
+        let from_words = least.is_none_or(|least| least < 1.0);
+        raster && from_words && self.supported_parameters.contains_key("aspect_ratio")
     }
 }
 

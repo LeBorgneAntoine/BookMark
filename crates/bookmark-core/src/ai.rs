@@ -42,9 +42,19 @@ pub struct ChatRequest {
 /// Incremental output, in the order the model produces it.
 #[derive(Debug, Clone, PartialEq)]
 pub enum StreamEvent {
+    /// The provider has taken the request, under this name. It may be billed from now on.
+    Accepted {
+        id: String,
+    },
     Text(String),
-    ToolCallStarted { index: usize, name: String },
-    ToolCallArguments { index: usize, fragment: String },
+    ToolCallStarted {
+        index: usize,
+        name: String,
+    },
+    ToolCallArguments {
+        index: usize,
+        fragment: String,
+    },
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -84,6 +94,9 @@ pub type StreamSink<'a> = &'a mut (dyn FnMut(StreamEvent) + Send);
 pub trait TextModel: Send + Sync {
     /// Runs one completion. Dropping the future cancels the request.
     async fn complete(&self, request: ChatRequest, sink: StreamSink<'_>) -> Result<Completion>;
+
+    /// What an interrupted completion was billed, or `None` while it is not known.
+    async fn spent(&self, id: &str) -> Result<Option<Usage>>;
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

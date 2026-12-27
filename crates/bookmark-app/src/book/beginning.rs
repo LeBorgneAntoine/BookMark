@@ -153,6 +153,7 @@ fn character(person: &Sketch) -> ContextData {
         pinned: !details.is_empty(),
         details,
         related: Vec::new(),
+        portrait: None,
     }
 }
 

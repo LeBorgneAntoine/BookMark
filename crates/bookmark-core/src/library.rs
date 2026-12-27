@@ -9,8 +9,9 @@ use crate::{
         Book, BookDetails, BookSummary, COVER_PALETTES, Chapter, ChapterMeta, Direction, ImageMeta,
         count_words, valid_title,
     },
+    cast::Cast,
     context::{ContextData, ContextEntry},
-    conversation::ConversationEntry,
+    conversation::{ConversationEntry, Role},
     id::{BookId, ChapterId, CheckpointId, ContextId, ImageId, RemarkId},
     image::ImageFormat,
     passage,
@@ -302,13 +303,23 @@ impl Library {
         })
     }
 
+    /// Keeps what was noted about the scenes of a chapter. The story is still the same: the
+    /// book is no more recent than before.
+    pub fn set_cast(&self, book: &BookId, chapter: &ChapterId, cast: Cast) -> Result<()> {
+        let _guard = self.guard();
+        let mut b = self.store.load(book)?;
+        b.chapter_mut(chapter)?.cast = Some(cast);
+        self.store.save(&b)
+    }
+
     // Context
 
     pub fn context(&self, book: &BookId) -> Result<Vec<ContextEntry>> {
         self.store.load_context(book)
     }
 
-    /// Creates an entry, or replaces the one with the given id.
+    /// Creates an entry, or replaces the one with the given id. A portrait stays with its
+    /// character: see [`Self::set_portrait`].
     pub fn save_context(
         &self,
         book: &BookId,
@@ -319,13 +330,41 @@ impl Library {
         self.update(book, |_| {
             let mut entries = self.store.load_context(book)?;
             data.related.retain(|r| Some(r) != id.as_ref() && entries.iter().any(|e| &e.id == r));
-            let entry = ContextEntry { id: id.unwrap_or_else(ContextId::new), data };
+            let mut entry = ContextEntry { id: id.unwrap_or_else(ContextId::new), data };
             match entries.iter_mut().find(|e| e.id == entry.id) {
-                Some(existing) => *existing = entry.clone(),
+                Some(existing) => {
+                    entry.data.portrait = existing.data.portrait.take();
+                    *existing = entry.clone();
+                }
                 None => entries.push(entry.clone()),
             }
             self.store.save_context(book, &entries)?;
             Ok(entry)
+        })
+    }
+
+    /// Gives an entry a picture with its prompt and the model that drew it, or takes it away.
+    pub fn set_portrait(
+        &self,
+        book: &BookId,
+        id: &ContextId,
+        picture: Option<(&[u8], &str, &str)>,
+    ) -> Result<()> {
+        self.update(book, |b| {
+            let mut entries = self.store.load_context(book)?;
+            // It may have been forgotten while it was being drawn.
+            let entry = entries
+                .iter_mut()
+                .find(|entry| &entry.id == id)
+                .ok_or(Error::NotFound { what: "context entry" })?;
+            entry.data.portrait = match picture {
+                Some((bytes, prompt, model)) => {
+                    let image = self.store_image(b, bytes, prompt, model)?;
+                    Some(image.id)
+                }
+                None => None,
+            };
+            self.store.save_context(book, &entries)
         })
     }
 
@@ -349,18 +388,26 @@ impl Library {
         prompt: &str,
         model: &str,
     ) -> Result<ImageMeta> {
+        self.update(book, |b| self.store_image(b, bytes, prompt, model))
+    }
+
+    fn store_image(
+        &self,
+        book: &mut Book,
+        bytes: &[u8],
+        prompt: &str,
+        model: &str,
+    ) -> Result<ImageMeta> {
         let format = ImageFormat::sniff(bytes)?;
-        self.update(book, |b| {
-            let meta = ImageMeta {
-                id: ImageId::new(),
-                media_type: format.media_type().into(),
-                prompt: prompt.trim().into(),
-                model: model.into(),
-            };
-            self.store.save_image(book, &meta.id, format, bytes)?;
-            b.images.push(meta.clone());
-            Ok(meta)
-        })
+        let meta = ImageMeta {
+            id: ImageId::new(),
+            media_type: format.media_type().into(),
+            prompt: prompt.trim().into(),
+            model: model.into(),
+        };
+        self.store.save_image(&book.id, &meta.id, format, bytes)?;
+        book.images.push(meta.clone());
+        Ok(meta)
     }
 
     pub fn image(&self, book: &BookId, image: &ImageId) -> Result<(ImageMeta, Vec<u8>)> {
@@ -404,6 +451,15 @@ impl Library {
         self.store.save_conversation(book, &entries)
     }
 
+    /// Forgets the last request and its answer, before the request is sent again.
+    pub fn forget_last_turn(&self, book: &BookId) -> Result<()> {
+        let _guard = self.guard();
+        let mut entries = self.store.load_conversation(book)?;
+        let asked = entries.iter().rposition(|entry| entry.role == Role::User);
+        entries.truncate(asked.unwrap_or_default());
+        self.store.save_conversation(book, &entries)
+    }
+
     pub fn clear_conversation(&self, book: &BookId) -> Result<()> {
         let _guard = self.guard();
         self.store.save_conversation(book, &[])
@@ -414,12 +470,21 @@ impl Library {
         self.store.create_checkpoint(book)
     }
 
-    /// Restores a checkpoint and returns one of the state it replaced.
+    /// Restores a checkpoint and returns one of the state it replaced. The turn it belongs to
+    /// keeps that one, so what has been undone can be put back.
     pub fn restore(&self, book: &BookId, checkpoint: &CheckpointId) -> Result<CheckpointId> {
         let _guard = self.guard();
         let Book { images, auto, .. } = self.store.load(book)?;
+        let faces = self.store.load_context(book)?;
         let previous = self.store.create_checkpoint(book)?;
         self.store.restore_checkpoint(book, checkpoint)?;
+        // A portrait drawn since was paid for, and is not what is being undone.
+        let mut entries = self.store.load_context(book)?;
+        for entry in entries.iter_mut().filter(|entry| entry.data.portrait.is_none()) {
+            let known = faces.iter().find(|known| known.id == entry.id);
+            entry.data.portrait = known.and_then(|known| known.data.portrait.clone());
+        }
+        self.store.save_context(book, &entries)?;
         // Image files are never part of a checkpoint, so keep every known image.
         let mut restored = self.store.load(book)?;
         for image in images {
@@ -431,16 +496,11 @@ impl Library {
         restored.auto.on &= auto.on;
         restored.touch();
         self.store.save(&restored)?;
-        // What has been undone is no longer offered to be undone.
         let mut entries = self.store.load_conversation(book)?;
-        let mut spent = false;
-        for entry in &mut entries {
-            if entry.checkpoint.as_ref() == Some(checkpoint) {
-                entry.checkpoint = None;
-                spent = true;
-            }
-        }
-        if spent {
+        let turn = entries.iter_mut().find(|e| e.checkpoint.as_ref() == Some(checkpoint));
+        if let Some(turn) = turn {
+            turn.checkpoint = Some(previous.clone());
+            turn.undone = !turn.undone;
             self.store.save_conversation(book, &entries)?;
         }
         Ok(previous)

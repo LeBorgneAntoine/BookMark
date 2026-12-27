@@ -105,7 +105,7 @@ impl BookView {
             icon_button("talk", IconName::MessagesSquare, tr!("talk.title")).small().on_click(
                 cx.listener(|this, _, _, cx| {
                     this.talk_open = !this.talk_open;
-                    this.talk_scroll.scroll_to_bottom();
+                    this.talk_follows = true;
                     cx.notify();
                 }),
             ),
@@ -147,6 +147,8 @@ impl BookView {
                             .border_1()
                             .border_color(if focused { t.faint } else { t.line_strong })
                             .shadow_lg()
+                            // It may lie over the pages, which would turn under it.
+                            .occlude()
                             .px_2()
                             .pt_2()
                             .pb(px(7.0))

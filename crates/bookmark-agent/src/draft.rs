@@ -7,7 +7,7 @@ use bookmark_core::{Library, Result, ai::StreamEvent, book::Book, id::BookId};
 use crate::{
     args::PartialArgs,
     events::{AgentEvent, ProseMode},
-    text::append_block,
+    text::{append_block, whole_sentences},
     tools::{APPEND_TO_CHAPTER, WRITE_CHAPTER, chapter_by_number},
 };
 
@@ -27,7 +27,7 @@ impl Drafts {
     /// Returns the event that shows newly written prose, if there is any.
     pub fn observe(&mut self, event: &StreamEvent, book: &Book) -> Option<AgentEvent> {
         match event {
-            StreamEvent::Text(_) => None,
+            StreamEvent::Accepted { .. } | StreamEvent::Text(_) => None,
             StreamEvent::ToolCallStarted { index, name } => {
                 let mode = match name.as_str() {
                     WRITE_CHAPTER => ProseMode::Replace,
@@ -70,6 +70,30 @@ impl Drafts {
             }
         }
         Ok(rescued)
+    }
+
+    /// Arguments for what arrived of the call at `index`, whose own could not be read, up to
+    /// its last whole sentence. `None` when saving that would cost the chapter its text.
+    pub fn salvage(
+        &self,
+        index: usize,
+        library: &Library,
+        id: &BookId,
+    ) -> Result<Option<serde_json::Value>> {
+        let Some(draft) = self.drafts.get(&index) else { return Ok(None) };
+        let book = library.book(id)?;
+        let Some(chapter) = draft.chapter(&book) else { return Ok(None) };
+        let content = whole_sentences(draft.args.get("content").unwrap_or_default().trim());
+        let keep = draft.mode == ProseMode::Append
+            || library.chapter(id, &chapter)?.content.trim().is_empty();
+        let number = draft.args.get("chapter");
+        Ok((keep && !content.is_empty())
+            .then(|| serde_json::json!({"chapter": number, "content": content})))
+    }
+
+    /// The text of the call at `index` was dealt with.
+    pub fn forget(&mut self, index: usize) {
+        self.drafts.remove(&index);
     }
 
     pub fn has_prose(&self) -> bool {

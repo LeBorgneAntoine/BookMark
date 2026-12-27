@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use bookmark_core::id::BookId;
+use bookmark_core::{id::BookId, settings::Reader};
 use bookmark_ui::{ActiveTokens as _, IconName, TopBar, icon_button, motion::ease_out};
 use gpui::{
     Animation, AnimationExt as _, AnyElement, App, AppContext as _, Context, Entity,
@@ -18,12 +18,16 @@ use gpui_component::{
 
 use crate::{
     book::{
-        BookView, Loaded,
-        stage::{self, FirstPage, LastPage, NextPage, PreviousPage, StopEditing},
+        self, BookView, FullScreen, Loaded, StepBack,
+        stage::{
+            self, FirstPage, LargerText, LastPage, LineDown, LineUp, NextPage, PreviousPage,
+            SmallerText, StopEditing,
+        },
     },
     dialogs::report,
     library::LibraryView,
     passage::Passage,
+    preferences,
     services::services,
     session,
     settings::{Page, SettingsView},
@@ -59,6 +63,8 @@ pub struct Shell {
     moves: usize,
     /// Whether the view fades in. It is already there after a passage.
     fades: bool,
+    /// Whether the window was asked to fill the screen, for a book read that way.
+    full: bool,
     title: SharedString,
     _subscriptions: Vec<Subscription>,
 }
@@ -85,9 +91,16 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("space", NextPage, stage),
         KeyBinding::new("left", PreviousPage, stage),
         KeyBinding::new("pageup", PreviousPage, stage),
+        KeyBinding::new("down", LineDown, stage),
+        KeyBinding::new("up", LineUp, stage),
+        KeyBinding::new("ctrl-=", LargerText, stage),
+        KeyBinding::new("ctrl-+", LargerText, stage),
+        KeyBinding::new("ctrl--", SmallerText, stage),
         KeyBinding::new("home", FirstPage, stage),
         KeyBinding::new("end", LastPage, stage),
         KeyBinding::new("escape", StopEditing, stage),
+        KeyBinding::new("escape", StepBack, Some(book::KEY_CONTEXT)),
+        KeyBinding::new("f11", FullScreen, Some(book::KEY_CONTEXT)),
         KeyBinding::new("ctrl-,", OpenSettings, None),
         KeyBinding::new("escape", Leave, Some("Settings")),
         KeyBinding::new("ctrl-q", Quit, None),
@@ -116,6 +129,7 @@ impl Shell {
             passage: None,
             moves: 0,
             fades: true,
+            full: false,
             title: SharedString::default(),
             _subscriptions: subscriptions,
         }
@@ -295,6 +309,43 @@ impl Shell {
         session::flush(cx);
     }
 
+    /// Gives the screen to a book that is read on all of it, once it has come from the shelf.
+    /// Returns whether its pages are alone there.
+    fn fill_screen(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let reads_full =
+            self.book.is_some() && preferences::settings(cx).book.reader == Reader::Full;
+        let full = reads_full && (self.full || (self.passage.is_none() && self.settings.is_none()));
+        if std::mem::replace(&mut self.full, full) != full {
+            // Later: the window must not change its size while it is drawn.
+            cx.defer_in(window, |this, window, cx| {
+                if window.is_fullscreen() == this.full {
+                    return;
+                }
+                window.toggle_fullscreen();
+                // A window that was as large as the screen already does not tell.
+                cx.spawn(async move |this, cx| {
+                    cx.background_executor().timer(Duration::from_millis(60)).await;
+                    let _ = this.update(cx, |_, cx| cx.notify());
+                })
+                .detach();
+            });
+        }
+        let Some(book) = &self.book else { return false };
+        // The window takes a moment, and pages made for its old size would show enlarged.
+        let there = full && window.is_fullscreen();
+        let whole = there && self.settings.is_none() && book.read(cx).can_be_whole();
+        book.update(cx, |book, cx| {
+            book.set_whole(whole, cx);
+            book.tick_edges(window, cx);
+        });
+        whole
+    }
+
+    fn quit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.flush(window, cx);
+        window.remove_window();
+    }
+
     fn update_button(cx: &App) -> Option<AnyElement> {
         let label = match &updates(cx).read(cx).status {
             Status::Available(_) => tr!("shell.update"),
@@ -342,7 +393,19 @@ impl Render for Shell {
             window.set_window_title(&title);
             self.title = title.clone();
         }
-        let bar = TopBar::new(title, labels).when_some(Self::update_button(cx), TopBar::right);
+        let whole = self.fill_screen(window, cx);
+        let bar = TopBar::new(title, labels)
+            .when(self.full, |bar| {
+                bar.full_screen(
+                    tr!("book.leave_full"),
+                    cx.listener(|_, _, _, cx| {
+                        preferences::change(cx, |settings| settings.book.reader = Reader::Book);
+                        cx.notify();
+                    }),
+                    cx.listener(|this, _, window, cx| this.quit(window, cx)),
+                )
+            })
+            .when_some(Self::update_button(cx), TopBar::right);
         let settings_button = || {
             icon_button("settings", IconName::Settings, tr!("settings.title")).on_click(
                 |_, window, cx| {
@@ -375,6 +438,8 @@ impl Render for Shell {
         });
         let travelling =
             self.passage.as_ref().map(|passage| passage.render(&self.library, window, cx));
+        let seen = self.book.as_ref().map_or(1.0, |book| book.read(cx).bar_seen());
+        let mut bar = Some(bar);
         let area = div().flex_1().min_h_0().w_full().relative();
         v_flex()
             .size_full()
@@ -385,8 +450,8 @@ impl Render for Shell {
                 navigate(Destination::Settings(Page::General), window, cx);
             }))
             .on_action(cx.listener(|this, _: &Leave, window, cx| this.leave_settings(window, cx)))
-            .on_action(cx.listener(|_, _: &Quit, window, _| window.remove_window()))
-            .child(bar)
+            .on_action(cx.listener(|this, _: &Quit, window, cx| this.quit(window, cx)))
+            .when(!whole, |this| this.children(bar.take()))
             .child(match (below, self.fades) {
                 (Some((below, seen)), _) => area
                     .child(div().absolute().size_full().child(below))
@@ -405,5 +470,16 @@ impl Render for Shell {
                 (None, false) => area.child(view).into_any_element(),
             })
             .children(travelling)
+            .children(bar.take().filter(|_| seen > 0.0).map(|bar| {
+                // Over the pages, which do not move for it.
+                div()
+                    .absolute()
+                    .left_0()
+                    .right_0()
+                    .top(px(-46.0 * (1.0 - seen)))
+                    .occlude()
+                    .shadow_lg()
+                    .child(bar)
+            }))
     }
 }

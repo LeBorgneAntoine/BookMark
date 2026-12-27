@@ -2,14 +2,17 @@
 
 mod auto;
 pub mod beginning;
+mod cast;
 mod closing;
 mod contents;
 mod context;
+mod edges;
 mod editing;
 mod export;
 pub mod forms;
 mod layout;
 mod manuscript;
+mod portraits;
 pub mod prompt;
 mod remarks;
 pub mod stage;
@@ -20,10 +23,12 @@ use std::{
     collections::HashMap,
     ops::Range,
     sync::{Arc, Mutex, PoisonError},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
-use bookmark_agent::{AgentEvent, REVIEW_SKILL, RunRequest, START_BOOK, SkillInfo};
+use bookmark_agent::{
+    AgentEvent, END_STORY, OFFER_SKILL, REVIEW_SKILL, RunRequest, START_BOOK, SkillInfo,
+};
 use bookmark_core::{
     Error, Library, Result,
     book::{Book, BookSummary, ChapterMeta},
@@ -31,13 +36,13 @@ use bookmark_core::{
     conversation::ConversationEntry,
     id::{BookId, ChapterId, CheckpointId},
     review::Correction,
-    settings::AiSettings,
+    settings::{AiSettings, Reader},
 };
 use bookmark_ui::{ActiveTokens as _, IconName, SidePanel, TopBar, icon_button, toggle_button};
 use gpui::{
-    AppContext as _, Context, Entity, FocusHandle, Focusable, IntoElement, ParentElement as _,
-    PathPromptOptions, Render, SharedString, Styled as _, Subscription, Task, Window, div,
-    prelude::FluentBuilder as _, px,
+    AppContext as _, Context, Entity, FocusHandle, Focusable, InteractiveElement as _, IntoElement,
+    ParentElement as _, PathPromptOptions, Pixels, Render, SharedString, Size, Styled as _,
+    Subscription, Task, Window, actions, div, prelude::FluentBuilder as _, px, size,
 };
 use gpui_component::{
     Disableable as _, Icon, h_flex,
@@ -49,17 +54,19 @@ use gpui_component::{
 pub use self::export::{Format, export};
 use self::{
     closing::{Choice, Closing},
+    edges::Edges,
     forms::{BookForm, ChapterForm, Saved},
-    layout::{Composer, Manuscript, spread_of},
+    layout::{Composer, Manuscript},
     manuscript::ManuscriptEditor,
-    stage::{PassageAction, Stage, StageEvent},
+    portraits::Portraits,
+    stage::{PassageAction, Stage, StageEvent, resize_text},
     writer::{Outcome, Progress, Reaction},
 };
 use crate::{
     dialogs::{inform, open_form, report},
-    preferences::{Preferences, book_style, settings},
+    preferences::{Preferences, book_style, full_style, scroll_style, settings},
     services::{RunGuard, services},
-    session,
+    session::{self, Place},
     shell::{Destination, navigate},
     tr,
 };
@@ -89,7 +96,7 @@ impl Loaded {
 
 struct Run {
     progress: Progress,
-    /// Spread the pages were last turned to, to stop following once the author leaves it.
+    /// Where the pages were last turned to, to stop following once the author leaves it.
     followed: Option<i32>,
     /// Whether text has appeared on the pages.
     wrote: bool,
@@ -117,6 +124,29 @@ impl Run {
     }
 }
 
+/// What the right side shows. One at a time: they share its place.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Panel {
+    /// Who is on the pages being read.
+    Cast,
+    Remarks,
+    /// What is remembered about the story.
+    Memory,
+}
+
+const CONTENTS_WIDTH: Pixels = px(272.0);
+/// Shortest time between two layouts while the window changes its size.
+const FITTING: Duration = Duration::from_millis(170);
+
+impl Panel {
+    fn width(self) -> Pixels {
+        match self {
+            Panel::Remarks => px(340.0),
+            Panel::Cast | Panel::Memory => px(312.0),
+        }
+    }
+}
+
 pub struct BookView {
     book: Book,
     chapters: HashMap<ChapterId, Arc<str>>,
@@ -128,6 +158,12 @@ pub struct BookView {
     composer: Arc<Mutex<Composer>>,
     composing: bool,
     compose_again: bool,
+    /// Waits for the width of the text to settle.
+    fitting: Option<Task<()>>,
+    fitted: Option<Instant>,
+    /// Size of the window, and the panels that were open, when it was last drawn.
+    window: Option<Size<Pixels>>,
+    panels: (bool, Option<Panel>),
     opened: bool,
     /// Whether the book is on its way from the shelf, and has to stay closed.
     travelling: bool,
@@ -137,15 +173,19 @@ pub struct BookView {
     away: bool,
     /// Why a story that goes on by itself has stopped.
     stalled: Option<Outcome>,
+    /// Whether the author has just asked for more, however much there is left to read.
+    eager: bool,
     /// What to go back to once the next pages have stopped being written.
     undoing: Option<CheckpointId>,
 
+    edges: Edges,
     contents_open: bool,
-    /// Closed whenever a book is opened: it may tell what the reader does not know yet.
-    context_open: bool,
+    /// None whenever a book is opened: the memory may tell what the reader does not know yet.
+    panel: Option<Panel>,
     /// Whether the author chose to see it in spite of the warning. Asked again each time.
     context_revealed: bool,
-    remarks_open: bool,
+    portraits: Entity<Portraits>,
+    asking: cast::Asking,
     /// The chapter a second reader was just asked to read, to say so if it has no remark.
     reread: Option<ChapterId>,
     /// The last remark accepted, to take it back.
@@ -159,10 +199,12 @@ pub struct BookView {
     /// Skill chosen by the author, or `None` to let the agent decide.
     skill: Option<String>,
     run: Option<Run>,
-    failure: Option<Outcome>,
     /// Whether to show the last answer while the conversation is closed.
     reply: bool,
     talk_scroll: gpui::ScrollHandle,
+    /// Whether the conversation stays at its end as it grows. Somebody who reads or selects
+    /// what is above is not taken away from it.
+    talk_follows: bool,
 
     /// Kept while a form is open.
     form: Vec<Subscription>,
@@ -176,6 +218,7 @@ impl BookView {
         let composer = Composer::new(services.library.clone(), book.id.clone());
         let composer = Arc::new(Mutex::new(composer));
         let stage = cx.new(|cx| Stage::new(book.summary(), composer.clone(), cx));
+        let portraits = cx.new(|cx| Portraits::new(book.id.clone(), &context, cx));
         let prompt = cx.new(|cx| {
             TextareaState::new(window, cx)
                 .auto_grow(1, 8)
@@ -185,6 +228,8 @@ impl BookView {
         let subscriptions =
             vec![
                 cx.subscribe_in(&stage, window, Self::on_stage),
+                cx.observe(&portraits, |_, _, cx| cx.notify()),
+                cx.subscribe(&portraits, |this, _, _: &portraits::Changed, cx| this.reload(cx)),
                 cx.subscribe_in(&prompt, window, |this, _, event: &InputEvent, window, cx| {
                     match event {
                         InputEvent::PressEnter { shift: false, .. } => this.send(window, cx),
@@ -199,11 +244,13 @@ impl BookView {
             ];
         let mut view = Self {
             skills: services.skills().infos(),
-            context_open: false,
+            panel: None,
             context_revealed: false,
-            remarks_open: false,
+            portraits,
+            asking: cast::Asking::default(),
             reread: None,
             correction: None,
+            edges: Edges::new(),
             contents_open: false,
             talk_open: false,
             manuscript: None,
@@ -215,6 +262,10 @@ impl BookView {
             composer,
             composing: false,
             compose_again: false,
+            fitting: None,
+            fitted: None,
+            window: None,
+            panels: (false, None),
             opened: false,
             travelling: false,
             reloads: 0,
@@ -222,13 +273,14 @@ impl BookView {
             away: false,
             stalled: None,
             undoing: None,
+            eager: false,
             prompt,
             placeholder: SharedString::default(),
             skill: None,
             run: None,
-            failure: None,
             reply: false,
             talk_scroll: gpui::ScrollHandle::new(),
+            talk_follows: true,
             form: Vec::new(),
             _subscriptions: subscriptions,
         };
@@ -249,8 +301,7 @@ impl BookView {
     }
 
     fn current_chapter(&self, cx: &gpui::App) -> Option<usize> {
-        let stage = self.stage.read(cx);
-        stage.layout().chapter_at(stage.spread())
+        self.stage.read(cx).chapter()
     }
 
     // ---- Pages -----------------------------------------------------------------------
@@ -286,7 +337,14 @@ impl BookView {
         self.composing = true;
         self.stage.update(cx, |stage, cx| stage.set_outdated(true, cx));
         let manuscript = self.manuscript_text();
-        let style = book_style(settings(cx), &self.book.details);
+        let settings = settings(cx);
+        let room = self.text_room(cx);
+        let details = &self.book.details;
+        let style = match settings.book.reader {
+            Reader::Book => book_style(settings, details),
+            Reader::Scroll => scroll_style(settings, details, f32::from(room.width)),
+            Reader::Full => full_style(settings, details, room),
+        };
         let composer = self.composer.clone();
         let layout = services(cx).press.run(move |typesetter| {
             let mut composer = composer.lock().unwrap_or_else(PoisonError::into_inner);
@@ -297,9 +355,9 @@ impl BookView {
             let _ = this.update(cx, |this, cx| {
                 this.composing = false;
                 if let Some(layout) = layout {
-                    let before = this.stage.read(cx).spread();
+                    let before = this.stage.read(cx).position();
                     this.stage.update(cx, |stage, cx| stage.set_layout(Arc::new(layout), cx));
-                    let after = this.stage.read(cx).spread();
+                    let after = this.stage.read(cx).position();
                     // The page being followed may have moved with the text before it.
                     if let Some(run) = &mut this.run
                         && run.followed == Some(before)
@@ -314,6 +372,7 @@ impl BookView {
                 } else {
                     this.stage.update(cx, |stage, cx| stage.set_outdated(false, cx));
                     this.keep_ahead(cx);
+                    this.ask_about_cast(cx);
                 }
                 cx.notify();
             });
@@ -339,8 +398,8 @@ impl BookView {
         if !self.stage.read(cx).layout().faces.is_empty()
             && !std::mem::replace(&mut self.opened, true)
         {
-            let place = session::place(&self.book.id, cx).unwrap_or(0).max(0);
-            self.stage.update(cx, |stage, cx| stage.go(place, cx));
+            let place = session::place(&self.book.id, cx).unwrap_or(Place::Page(0));
+            self.stage.update(cx, |stage, cx| stage.open_at(&place, cx));
         }
     }
 
@@ -364,11 +423,11 @@ impl BookView {
         if self.travelling || std::mem::replace(&mut self.opened, true) {
             return;
         }
-        let place = session::place(&self.book.id, cx).unwrap_or(0).max(0);
+        let place = session::place(&self.book.id, cx).unwrap_or(Place::Page(0));
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(Duration::from_millis(260)).await;
             let _ = this.update(cx, |this, cx| {
-                this.stage.update(cx, |stage, cx| stage.go(place, cx));
+                this.stage.update(cx, |stage, cx| stage.open_at(&place, cx));
             });
         })
         .detach();
@@ -386,22 +445,20 @@ impl BookView {
         let Some(run) = &mut self.run else { return };
         let Some(draft) = &run.progress.draft else { return };
         let stage = self.stage.read(cx);
-        if run.followed.is_some_and(|spread| spread != stage.spread()) {
+        if run.followed.is_some_and(|position| position != stage.position()) {
             return;
         }
-        let layout = stage.layout();
-        let page = layout.index_of(&draft.chapter).and_then(|index| layout.last_page(index));
-        let Some(spread) = page.map(spread_of) else { return };
-        run.followed = Some(spread);
-        if spread != stage.spread() {
-            self.stage.update(cx, |stage, cx| stage.go(spread, cx));
-        }
+        let Some(chapter) = stage.layout().index_of(&draft.chapter) else { return };
+        run.followed = Some(self.stage.update(cx, |stage, cx| {
+            stage.go_to_end(chapter, cx);
+            stage.position()
+        }));
     }
 
     pub fn go_to_chapter(&mut self, index: usize, cx: &mut Context<Self>) {
         self.stage.update(cx, |stage, cx| {
             if let Some(page) = stage.layout().first_page(index) {
-                stage.go(spread_of(page), cx);
+                stage.go_to_page(page, cx);
             }
         });
     }
@@ -415,9 +472,10 @@ impl BookView {
     ) {
         match event {
             StageEvent::Moved => {
-                let spread = self.stage.read(cx).spread();
-                session::remember_place(&self.book.id, spread, cx);
+                let place = self.stage.read(cx).place();
+                session::remember_place(&self.book.id, place, cx);
             }
+            StageEvent::Resized => self.fit_text(cx),
             StageEvent::SelectionChanged | StageEvent::ModeChanged => {}
             StageEvent::Act(action) => self.act(*action, window, cx),
             StageEvent::Chosen(choice) => self.choose(*choice, window, cx),
@@ -426,7 +484,48 @@ impl BookView {
             }
         }
         self.keep_ahead(cx);
+        self.ask_about_cast(cx);
         cx.notify();
+    }
+
+    /// Room for the text, once the panels have finished moving.
+    fn text_room(&self, cx: &gpui::App) -> Size<Pixels> {
+        // Before the first frame nobody knows. It is laid out again if it was wrong.
+        let measured = self.stage.read(cx).room().unwrap_or(size(px(1200.0), px(700.0)));
+        let Some(window) = self.window else { return measured };
+        let contents = if self.contents_open { CONTENTS_WIDTH } else { px(0.0) };
+        let panel = self.panel.map_or(px(0.0), Panel::width);
+        let height = if self.edges.whole { window.height } else { measured.height };
+        size((window.width - contents - panel).max(px(320.0)), height)
+    }
+
+    /// Makes room for a panel as soon as it moves, so that the text changes only once.
+    fn follow_room(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let panels = (self.contents_open, self.panel);
+        self.window = Some(window.viewport_size());
+        if std::mem::replace(&mut self.panels, panels) != panels
+            && settings(cx).book.reader != Reader::Book
+        {
+            self.fitting = None;
+            self.compose(cx);
+        }
+    }
+
+    /// Lays a text that fills the window out again. While the window is being pulled, the
+    /// text follows in steps, each long enough to be seen.
+    fn fit_text(&mut self, cx: &mut Context<Self>) {
+        if settings(cx).book.reader == Reader::Book || self.fitting.is_some() {
+            return;
+        }
+        let since = self.fitted.map_or(FITTING, |fitted| fitted.elapsed());
+        let wait = FITTING.saturating_sub(since);
+        self.fitting = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(wait).await;
+            let _ = this.update(cx, |this, cx| {
+                (this.fitting, this.fitted) = (None, Some(Instant::now()));
+                this.compose(cx);
+            });
+        }));
     }
 
     fn save_edit(
@@ -503,11 +602,19 @@ impl BookView {
         if let Some(run) = &mut self.run {
             run.progress.draft.take_if(|draft| draft.saved);
         }
+        self.meet_characters(cx);
         let summary = self.book.summary();
         self.stage.update(cx, |stage, cx| stage.set_summary(summary, cx));
-        self.talk_scroll.scroll_to_bottom();
         self.compose(cx);
         cx.notify();
+    }
+
+    /// Has new characters drawn. While the AI prepares a chapter it may still change them:
+    /// they wait until it writes.
+    fn meet_characters(&mut self, cx: &mut Context<Self>) {
+        let ready = self.run.as_ref().is_none_or(|run| run.ahead || run.wrote);
+        let entries = &self.context;
+        self.portraits.update(cx, |portraits, cx| portraits.meet(entries, ready, cx));
     }
 
     // ---- Agents ----------------------------------------------------------------------
@@ -586,6 +693,7 @@ impl BookView {
             prompt.push_str("\n\n");
             prompt.push_str(idea);
         }
+        self.portraits.update(cx, |portraits, _| portraits.begin());
         self.start(prompt, Some(START_BOOK.into()), window, cx);
     }
 
@@ -601,18 +709,7 @@ impl BookView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        self.stage.update(cx, |stage, cx| stage.commit_edit(cx));
-        if let Some(editor) = &self.manuscript {
-            editor.update(cx, |editor, cx| editor.save(window, cx));
-        }
-        let services = services(cx);
-        let guard = match services.begin_run(&self.book.id) {
-            Ok(guard) => guard,
-            Err(error) => {
-                report(&error, window, cx);
-                return false;
-            }
-        };
+        self.save_edits(window, cx);
         let selected = self.stage.read(cx).selection().cloned();
         let chapter = selected.as_ref().map(|s| s.chapter).or_else(|| self.current_chapter(cx));
         let request = RunRequest {
@@ -623,14 +720,31 @@ impl BookView {
             selection: self.stage.read(cx).selected_text().map(str::to_owned),
             skill,
         };
+        self.ask(request, window, cx)
+    }
+
+    fn save_edits(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.stage.update(cx, |stage, cx| stage.commit_edit(cx));
+        if let Some(editor) = &self.manuscript {
+            editor.update(cx, |editor, cx| editor.save(window, cx));
+        }
+    }
+
+    fn ask(&mut self, request: RunRequest, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let guard = match services(cx).begin_run(&self.book.id) {
+            Ok(guard) => guard,
+            Err(error) => {
+                report(&error, window, cx);
+                return false;
+            }
+        };
         let mut ai = settings(cx).ai.clone();
         // Nobody stops at a crossroads while the story goes on by itself.
         ai.offer_directions &= !self.book.auto.on;
         self.launch(guard, request, ai, cx);
-        self.failure = None;
         self.reply = false;
         self.talk_open = true;
-        self.talk_scroll.scroll_to_bottom();
+        self.talk_follows = true;
         self.stage.update(cx, |stage, cx| stage.clear_selection(cx));
         cx.notify();
         true
@@ -663,6 +777,66 @@ impl BookView {
         self.stage.update(cx, |stage, cx| stage.set_locked(true, cx));
     }
 
+    /// Sends the last request again. What came out of it is taken back first.
+    fn try_again(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((asked, answer)) = talk::last_turn(&self.conversation) else { return };
+        let (asked, answer) = (asked.clone(), answer.clone());
+        self.save_edits(window, cx);
+        let services = services(cx);
+        let ready = if services.is_busy(&self.book.id) {
+            Err(Error::Busy)
+        } else if answer.undone {
+            Ok(())
+        } else if let Some(checkpoint) = talk::undoable(&answer) {
+            services.library.restore(&self.book.id, checkpoint).map(drop)
+        } else {
+            services.library.forget_last_turn(&self.book.id)
+        };
+        if let Err(error) = ready {
+            report(&error, window, cx);
+            return;
+        }
+        let subject = asked.subject.unwrap_or_default();
+        let choice = match subject.skill.as_deref() {
+            Some(END_STORY) => Some(Choice::End),
+            Some(OFFER_SKILL) => Some(Choice::Offer),
+            _ => None,
+        };
+        if subject.skill.as_deref() == Some(START_BOOK) {
+            self.portraits.update(cx, |portraits, _| portraits.begin());
+        }
+        let request = RunRequest {
+            book: self.book.id.clone(),
+            prompt: asked.text,
+            chapter: subject.chapter,
+            selection: subject.selection,
+            surroundings: subject.surroundings,
+            skill: subject.skill,
+        };
+        if self.ask(request, window, cx)
+            && let Some(run) = &mut self.run
+        {
+            run.choice = choice;
+        }
+        self.reload(cx);
+    }
+
+    /// Puts an earlier request back in the prompt, to change it before it is sent.
+    fn edit_request(
+        &mut self,
+        asked: &ConversationEntry,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let skill = asked.subject.as_ref().and_then(|subject| subject.skill.clone());
+        self.skill = skill.filter(|name| self.skills.iter().any(|skill| skill.name == *name));
+        self.prompt.update(cx, |prompt, cx| {
+            prompt.set_value(asked.text.clone(), window, cx);
+            prompt.focus(window, cx);
+        });
+        cx.notify();
+    }
+
     fn stop(&mut self, cx: &mut Context<Self>) {
         services(cx).cancel_run(&self.book.id);
     }
@@ -679,6 +853,7 @@ impl BookView {
                         && !std::mem::replace(&mut run.wrote, true)
                     {
                         self.talk_open = false;
+                        self.portraits.update(cx, |portraits, cx| portraits.go_on(cx));
                     }
                     self.compose(cx);
                 }
@@ -708,30 +883,22 @@ impl BookView {
                     let finished = matches!(outcome, Outcome::Finished { .. });
                     self.talk_open |= !self.reply && !((offered || reread.is_some()) && finished);
                     if reread.is_some() && finished {
-                        self.show_remarks(true, cx);
+                        self.show_panel(Some(Panel::Remarks), cx);
                         self.reread = reread;
                     }
                     if self.book.auto.on && !finished {
                         self.stalled = Some(outcome.clone());
                     }
-                    self.failure = match outcome {
-                        Outcome::Finished { step_limit_reached: false } | Outcome::Cancelled => {
-                            None
-                        }
-                        other => Some(other),
-                    };
+                    self.show_prompt(cx);
                     self.stage.update(cx, |stage, cx| stage.set_locked(false, cx));
                     self.reload(cx);
                 }
             }
         }
-        if !self.is_writing_ahead() {
-            self.talk_scroll.scroll_to_bottom();
-        }
         cx.notify();
     }
 
-    /// Puts the book back as it was before an agent changed it.
+    /// Puts the book back as it was before an agent changed it, or as the agent had left it.
     fn restore(&mut self, checkpoint: &CheckpointId, window: &mut Window, cx: &mut Context<Self>) {
         if self.is_writing_ahead() {
             self.undoing = Some(checkpoint.clone());
@@ -745,9 +912,10 @@ impl BookView {
         }
         match services.library.restore(&self.book.id, checkpoint) {
             Ok(_) => {
-                self.failure = None;
+                let mut turns = self.conversation.iter();
+                let redo = turns.any(|e| e.undone && e.checkpoint.as_ref() == Some(checkpoint));
                 self.reload(cx);
-                inform(tr!("talk.undone"), window, cx);
+                inform(if redo { tr!("talk.redone") } else { tr!("talk.undone") }, window, cx);
             }
             Err(error) => report(&error, window, cx),
         }
@@ -861,6 +1029,24 @@ impl BookView {
         }
     }
 
+    fn toggle_panel(&mut self, panel: Panel, cx: &mut Context<Self>) {
+        self.show_panel((self.panel != Some(panel)).then_some(panel), cx);
+    }
+
+    fn show_panel(&mut self, panel: Option<Panel>, cx: &mut Context<Self>) {
+        if self.panel == panel {
+            return;
+        }
+        if self.panel == Some(Panel::Remarks) {
+            self.leave_remarks(cx);
+        }
+        // The warning comes back each time.
+        self.context_revealed = false;
+        self.panel = panel;
+        self.ask_about_cast(cx);
+        cx.notify();
+    }
+
     fn export(&mut self, format: Format, window: &mut Window, cx: &mut Context<Self>) {
         // What is being typed is part of the book.
         self.flush(window, cx);
@@ -874,6 +1060,7 @@ impl BookView {
         let has_picture = self.book.cover.image.is_some();
         let unwritten = self.is_unwritten();
         let remarks = self.book.open_remarks().count();
+        let reader = settings(cx).book.reader;
         let menu = icon_button("book-menu", IconName::Ellipsis, tr!("book.menu"))
             .dropdown_menu_with_anchor(gpui::Anchor::TopRight, move |menu, _, _| {
                 let item =
@@ -931,6 +1118,29 @@ impl BookView {
             ),
             self.contents_open,
         ))
+        .when(reader != Reader::Book && self.manuscript.is_none(), |bar| {
+            let size = |id, icon, label, larger| {
+                icon_button(id, icon, label).on_click(move |_, _, cx| resize_text(larger, cx))
+            };
+            bar.right(size("smaller", IconName::AArrowDown, tr!("book.smaller"), false))
+                .right(size("larger", IconName::AArrowUp, tr!("book.larger"), true))
+        })
+        .right(toggle_button(
+            icon_button("scroll", IconName::GalleryVertical, tr!("book.scroll")).on_click(
+                cx.listener(|this, _, window, cx| {
+                    this.read_as(Reader::Scroll, window, cx);
+                }),
+            ),
+            reader == Reader::Scroll,
+        ))
+        .right(toggle_button(
+            icon_button("full", IconName::Fullscreen, tr!("book.full")).on_click(cx.listener(
+                |this, _, window, cx| {
+                    this.read_as(Reader::Full, window, cx);
+                },
+            )),
+            reader == Reader::Full,
+        ))
         .right(toggle_button(
             icon_button("edit", IconName::SquarePen, tr!("book.edit"))
                 .disabled(self.is_answering())
@@ -947,21 +1157,18 @@ impl BookView {
         .right(toggle_button(
             icon_button("remarks", IconName::Glasses, tr!("remarks.title"))
                 .when(remarks > 0, |this| this.label(remarks.to_string()))
-                .on_click(cx.listener(|this, _, _, cx| this.toggle_remarks(cx))),
-            self.remarks_open,
+                .on_click(cx.listener(|this, _, _, cx| this.toggle_panel(Panel::Remarks, cx))),
+            self.panel == Some(Panel::Remarks),
         ))
         .right(toggle_button(
-            icon_button("context", IconName::PanelRight, tr!("context.title")).on_click(
-                cx.listener(|this, _, _, cx| {
-                    if !this.context_open {
-                        this.show_remarks(false, cx);
-                    }
-                    this.context_open = !this.context_open;
-                    this.context_revealed &= !this.context_open;
-                    cx.notify();
-                }),
-            ),
-            self.context_open,
+            icon_button("cast", IconName::Users, tr!("cast.title"))
+                .on_click(cx.listener(|this, _, _, cx| this.toggle_panel(Panel::Cast, cx))),
+            self.panel == Some(Panel::Cast),
+        ))
+        .right(toggle_button(
+            icon_button("context", IconName::PanelRight, tr!("context.title"))
+                .on_click(cx.listener(|this, _, _, cx| this.toggle_panel(Panel::Memory, cx))),
+            self.panel == Some(Panel::Memory),
         ))
     }
 
@@ -978,6 +1185,10 @@ impl BookView {
     }
 }
 
+actions!(book, [FullScreen, StepBack]);
+
+pub const KEY_CONTEXT: &str = "Book";
+
 impl Focusable for BookView {
     fn focus_handle(&self, cx: &gpui::App) -> FocusHandle {
         self.stage.read(cx).focus_handle().clone()
@@ -986,19 +1197,44 @@ impl Focusable for BookView {
 
 impl Render for BookView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.follow_room(window, cx);
         let t = cx.tokens();
         let contents = self.render_contents(window, cx).into_any_element();
         let context = self.render_context(window, cx).into_any_element();
         let remarks = self.render_remarks(cx).into_any_element();
+        let cast = self.render_cast(window, cx).into_any_element();
+        let shown = self.panel;
+        let shows = |panel| shown == Some(panel);
         let middle = match &self.manuscript {
             Some(editor) => editor.clone().into_any_element(),
             None => self.stage.clone().into_any_element(),
         };
-        h_flex()
+        let contents =
+            SidePanel::left("contents-panel", CONTENTS_WIDTH, contents).open(self.contents_open);
+        let panels = [
+            SidePanel::right("remarks-panel", Panel::Remarks.width(), remarks)
+                .open(shows(Panel::Remarks)),
+            SidePanel::right("cast-panel", Panel::Cast.width(), cast).open(shows(Panel::Cast)),
+            SidePanel::right("context-panel", Panel::Memory.width(), context)
+                .open(shows(Panel::Memory)),
+        ];
+        let view = h_flex()
+            .id("book")
+            .key_context(KEY_CONTEXT)
             .size_full()
             .items_start()
             .bg(t.base)
-            .child(SidePanel::left("contents-panel", px(272.0), contents).open(self.contents_open))
+            .on_action(cx.listener(|this, _: &FullScreen, window, cx| {
+                this.read_as(Reader::Full, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &StepBack, window, cx| this.step_back(window, cx)));
+        let whole = self.edges.whole;
+        // Alone in the window, the pages also take the place of the prompt, which comes over
+        // them. They leave room for the panels, or these would hide the text.
+        let seen = self.prompt_seen();
+        let prompt = (seen > 0.0).then(|| self.render_prompt(window, cx));
+        view.when(whole, |this| this.on_mouse_move(cx.listener(Self::point_at_edges)))
+            .child(contents)
             .child(
                 v_flex()
                     .flex_1()
@@ -1006,9 +1242,15 @@ impl Render for BookView {
                     .h_full()
                     .relative()
                     .child(div().flex_1().min_h_0().w_full().child(middle))
-                    .child(self.render_prompt(window, cx)),
+                    .children(prompt.map(|prompt| {
+                        div()
+                            .when(whole, |this| {
+                                let below = px(-28.0 * (1.0 - seen));
+                                this.absolute().left_0().right_0().bottom(below).opacity(seen)
+                            })
+                            .child(prompt)
+                    })),
             )
-            .child(SidePanel::right("remarks-panel", px(340.0), remarks).open(self.remarks_open))
-            .child(SidePanel::right("context-panel", px(312.0), context).open(self.context_open))
+            .children(panels)
     }
 }

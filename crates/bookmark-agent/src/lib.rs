@@ -10,15 +10,19 @@
 mod args;
 mod auto;
 mod beginning;
+mod cast;
 mod crossroads;
 mod draft;
 pub mod events;
+mod insist;
+mod portrait;
 mod prompt;
 mod review;
 mod run;
 pub mod skills;
 mod text;
 mod tools;
+mod unsettled;
 
 pub use auto::{AUTO_SKILL, CONTINUE_STORY};
 pub use beginning::START_BOOK;
@@ -27,4 +31,4 @@ pub use events::{AgentEvent, Change, ProseMode};
 pub use review::{REPORT_REMARKS, REVIEW_SKILL};
 pub use run::{Agent, RunRequest};
 pub use skills::{Skill, SkillInfo, SkillRegistry};
-pub use tools::{APPEND_TO_CHAPTER, OFFER_DIRECTIONS, WRITE_CHAPTER};
+pub use tools::{APPEND_TO_CHAPTER, OFFER_DIRECTIONS, WRITE_CHAPTER, changes_book};

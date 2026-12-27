@@ -33,9 +33,11 @@ BookMark is a Cargo workspace. Rules live in the middle, technology at the edges
 2. The agent takes a checkpoint of the book, then builds the prompt: rules, list of skills, book, story memory, open chapter.
 3. The model answers with text or tool calls. Tools use `Library`, exactly like the interface does. A mistake by the model is returned to it as text, so it can correct itself.
 4. Prose is streamed: `draft.rs` reads the unfinished JSON of a tool call so words reach the page as they are written.
-5. `AgentEvent`s travel back to the view. The conversation is saved with its cost and its checkpoint, which is what Undo restores.
+5. `AgentEvent`s travel back to the view. The conversation is saved with its cost and its checkpoint, which is what Undo restores. Undoing keeps a checkpoint of what it replaces in the same entry, so it can be put back. Every request is saved, even one that failed (`Interruption`), with what it was about (`Subject`), so it can be sent again. Turns that came to nothing are left out of what the model reads (`ConversationEntry::is_void`).
 
-Each paid answer is also added at once to the `ExpenseStore`, with its model and tokens, so that a run that stops still counts. `spending::Report` adds them up for the Spending page. OpenRouter keeps a history too, but only shows it to management keys.
+A paid answer should never be lost. When the arguments of a writing tool cannot be read, because the answer hit its limit or the JSON is broken, `Drafts::salvage` saves the text that arrived, unless it would replace a chapter. When a model says it is done and nothing has changed, `agent/insist.rs` decides whether to remind it, once. An empty answer is `Error::NoAnswer`.
+
+Each paid answer is also added at once to the `ExpenseStore`, with its model and tokens, so that a run that stops still counts. The cost of an answer comes with its last words: when it is interrupted, `agent/unsettled.rs` asks OpenRouter for it afterwards, by its identifier. `spending::Report` adds them up for the Spending page. OpenRouter keeps a history too, but only shows it to management keys.
 
 Leaving a book does not stop its run.
 
@@ -80,6 +82,20 @@ Pages may be added before the ones being read, when the contents get longer. `Bo
 With `AiSettings::second_reader`, a new chapter is also read again (`agent/review.rs`), before the directions are asked for. The reader has a short conversation of its own, with the story memory and the chapters so far, because a writer who sees its own reasoning finds its text good. It may use another model (`AiSettings::reader`) and has one tool, `report_remarks`. A failure is logged and the chapter stays a success, unless the author asked for the reading. A `Remark` keeps the exact words it is about and those to put in their place, never a position: `core/passage.rs` finds them again, and a remark whose words are gone is forgotten. Only `Library::accept_remark` changes the text. Refused remarks are kept, so that they are not made twice.
 
 `book/export.rs` gathers a book, without its planned chapters, and `bookmark-export` turns it into a file. The PDF is made of the same `Page`s as the screen: `Typesetter::print` hands their letters, rules and pictures to a `Sheet` instead of drawing them, so the text stays text. The EPUB only takes the Markdown blocks, because e-readers make their own pages. It all runs in the background with a typesetter of its own.
+
+The scrolling reader is another `Format` of the same typesetter. A chapter becomes one long column, cut into strips that touch each other (`paginate.rs`), so only those near the window are drawn. `book/stage/scroll.rs` places them; layout, selection, editing and choices are the ones of the book. A place in a book is a chapter and a position in its text, never a page number, which is how the readers and any size of text agree on it.
+
+What is on screen never waits for the press. When the style of the text changes, `book/stage/change.rs` keeps the old layout with its images, and lets it follow the wheel and the size that was asked for, until every part of the new one that will be seen is drawn. The new one then fades in over it, or takes its place at once when its lines are the same: heights in a scrolling text are proportional to its size, so a larger text is the same one seen from closer. One line, the anchor, stays at the same height meanwhile. Strips are drawn without paper, so that they can fade over any. Movements advance by `motion::Pace`, the rhythm of the screen, rather than by the clock.
+
+The full-screen reader is a third `Format`, `Sheet`: pages of any shape, here half the screen each. `preferences.rs` chooses their size so that the text keeps the one the author picked, in pixels. `book/stage/full.rs` paints them with the same turning sheets as the book. The closed book stays underneath both of these readers, for the way from and to the shelf, and `book/stage/veil.rs` lays the paper over it. `book/edges.rs` hides the title bar and the prompt behind the edges of the screen, and `shell.rs` alone decides whether the window fills it, so that it never does without a book open.
+
+### Portraits
+
+`Agent::draw_portrait` (`agent/portrait.rs`) is not part of a run: nobody waits for it, and a picture that fails is not a failure of the text. `book/portraits.rs` compares the characters of the story memory with those it knew when the book was opened, and has the new ones drawn once the writer has finished describing them. That covers those of the author and those of the AI alike. The portrait belongs to its entry (`ContextData::portrait`), but only `Library::set_portrait` changes it: neither an edit nor an undo loses a picture that was paid for.
+
+### Who is here
+
+`core/cast.rs` finds the characters in the text on screen by their names, at once and at no cost. What it cannot know, who is there without being named and why, comes from notes on the scenes of the chapter (`Cast`, kept with `ChapterMeta`). `Agent::note_cast` makes them the first time the panel stays open on a chapter, and again when the reader goes past the text they were made from. A scene is found again by its first words, never by a position. The model that takes the notes gets the names, the chapter and the summaries of those before it, not the story memory, and the panel does not show the memory either: both would give secrets away.
 
 In the application, `book/stage.rs` keeps the list of the sheets in the air: a quick reader has several, and they never cross.
 

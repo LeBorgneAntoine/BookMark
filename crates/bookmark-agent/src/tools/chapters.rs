@@ -24,6 +24,7 @@ pub struct ReadChapter;
 
 #[derive(Deserialize)]
 struct ReadArgs {
+    #[serde(deserialize_with = "super::number")]
     chapter: usize,
 }
 
@@ -102,6 +103,7 @@ impl Tool for CreateChapter {
 
 #[derive(Deserialize)]
 struct WriteArgs {
+    #[serde(deserialize_with = "super::number")]
     chapter: usize,
     content: String,
 }
@@ -180,6 +182,7 @@ pub struct ReplacePassage;
 
 #[derive(Deserialize)]
 struct ReplaceArgs {
+    #[serde(deserialize_with = "super::number")]
     chapter: usize,
     old_text: String,
     new_text: String,
@@ -222,6 +225,7 @@ pub struct UpdateChapter;
 
 #[derive(Deserialize)]
 struct UpdateArgs {
+    #[serde(deserialize_with = "super::number")]
     chapter: usize,
     title: Option<String>,
     summary: Option<String>,

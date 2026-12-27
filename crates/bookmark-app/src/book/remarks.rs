@@ -220,19 +220,10 @@ impl BookView {
             )
     }
 
-    pub(super) fn toggle_remarks(&mut self, cx: &mut Context<Self>) {
-        self.show_remarks(!self.remarks_open, cx);
-    }
-
-    /// Both panels of the right side share its place.
-    pub(super) fn show_remarks(&mut self, open: bool, cx: &mut Context<Self>) {
-        self.remarks_open = open;
-        self.context_open &= !open;
-        if !open {
-            (self.reread, self.correction) = (None, None);
-            self.stage.update(cx, |stage, cx| stage.set_mark(None, cx));
-        }
-        cx.notify();
+    /// Forgets what belongs to the panel, before another takes its place.
+    pub(super) fn leave_remarks(&mut self, cx: &mut Context<Self>) {
+        (self.reread, self.correction) = (None, None);
+        self.stage.update(cx, |stage, cx| stage.set_mark(None, cx));
     }
 
     /// The chapter on screen, if it has a text.

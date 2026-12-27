@@ -16,7 +16,7 @@ struct Args {
 impl Tool for LoadSkill {
     fn spec(&self) -> ToolSpec {
         ToolSpec {
-            name: "load_skill",
+            name: super::LOAD_SKILL,
             description: "Read the full instructions of a skill before doing that kind of work.",
             parameters: json!({
                 "type": "object",

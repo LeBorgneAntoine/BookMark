@@ -21,6 +21,7 @@ use gpui_component::{
 use super::{
     BookView,
     forms::{ContextForm, Saved, kind_icon, kind_name},
+    portraits::face,
 };
 use crate::{
     dialogs::{confirm_removal, open_form, report},
@@ -31,7 +32,7 @@ use crate::{
 impl BookView {
     pub(super) fn render_context(
         &mut self,
-        _: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let t = cx.tokens();
@@ -63,8 +64,10 @@ impl BookView {
                 continue;
             }
             entries.sort_by_key(|entry| (!entry.data.pinned, entry.data.name.to_lowercase()));
-            let rows: Vec<_> =
-                entries.into_iter().map(|entry| self.context_row(entry, running, cx)).collect();
+            let rows: Vec<_> = entries
+                .into_iter()
+                .map(|entry| self.context_row(entry, running, window, cx))
+                .collect();
             groups.push(
                 v_flex()
                     .gap(px(2.0))
@@ -137,6 +140,7 @@ impl BookView {
         &self,
         entry: &ContextEntry,
         running: bool,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let t = cx.tokens();
@@ -145,6 +149,13 @@ impl BookView {
         let removed = entry.id.clone();
         let kind = entry.data.kind;
         let group = format!("context-{key}");
+        let picture = match kind {
+            ContextKind::Character => {
+                let name = &entry.data.name;
+                face(&self.portraits, Some(&entry.id), name, px(38.0), window, cx)
+            }
+            _ => div().child(Icon::new(kind_icon(kind)).small().text_color(t.soft).mt(px(2.0))),
+        };
         h_flex()
             .id(gpui::SharedString::from(format!("entry-{key}")))
             .role(gpui::Role::Button)
@@ -161,7 +172,7 @@ impl BookView {
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.edit_context(kind, Some(&id), window, cx);
             }))
-            .child(Icon::new(kind_icon(kind)).small().text_color(t.soft).mt(px(2.0)))
+            .child(picture)
             .child(
                 v_flex()
                     .flex_1()
@@ -211,8 +222,16 @@ impl BookView {
         let entry = id.and_then(|id| self.context.iter().find(|entry| entry.id == *id)).cloned();
         let all = self.context.clone();
         let book = self.book.id.clone();
-        let form = cx.new(|cx| ContextForm::new(book, kind, entry.as_ref(), &all, window, cx));
-        self.form = vec![cx.subscribe(&form, |this, _, _: &Saved<ContextId>, cx| this.reload(cx))];
+        let portraits = self.portraits.clone();
+        let form =
+            cx.new(|cx| ContextForm::new(book, kind, entry.as_ref(), &all, portraits, window, cx));
+        self.form = vec![cx.subscribe(&form, |this, form, saved: &Saved<ContextId>, cx| {
+            if let Some(wanted) = form.read(cx).wants_portrait() {
+                this.portraits
+                    .update(cx, |portraits, cx| portraits.introduce(&saved.0, wanted, cx));
+            }
+            this.reload(cx);
+        })];
         let (title, confirm) = match entry {
             Some(entry) => (entry.data.name.into(), tr!("common.save")),
             None => (tr!("context.add"), tr!("common.add")),

@@ -5,7 +5,10 @@
 
 use std::{
     collections::VecDeque,
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicUsize, Ordering},
+    },
 };
 
 use async_trait::async_trait;
@@ -23,6 +26,7 @@ use bookmark_core::{
     },
     book::{Book, BookDetails, Division},
     context::ContextKind,
+    conversation::Interruption,
     ports::ExpenseStore,
     settings::AiSettings,
     spending::Expense,
@@ -56,13 +60,16 @@ enum Turn {
     Call(Vec<(&'static str, Value)>),
     /// Streams part of a tool call's arguments, then waits forever.
     Hang(&'static str, &'static str),
-    /// The same, but the provider stops at its output limit.
+    /// Is accepted, then waits forever.
+    Think,
+    /// The same as `Hang`, but the provider stops at its output limit.
     CutOff(&'static str, &'static str),
     Fail(fn() -> Error),
 }
 
 #[derive(Default)]
 struct Script {
+    lookups: AtomicUsize,
     turns: Mutex<VecDeque<Turn>>,
     requests: Mutex<Vec<ChatRequest>>,
 }
@@ -100,6 +107,11 @@ impl TextModel for Script {
                     });
                 }
             }
+            Turn::Think => {
+                sink(StreamEvent::Accepted { id: "gen-1".into() });
+                sink(StreamEvent::Text("Well".into()));
+                std::future::pending::<()>().await;
+            }
             Turn::Hang(name, partial) => {
                 start(sink, 0, name, partial);
                 std::future::pending::<()>().await;
@@ -116,6 +128,13 @@ impl TextModel for Script {
             Turn::Fail(error) => return Err(error()),
         }
         Ok(completion)
+    }
+
+    async fn spent(&self, id: &str) -> Result<Option<Usage>> {
+        assert_eq!(id, "gen-1");
+        // Not known the first time.
+        let asked = self.lookups.fetch_add(1, Ordering::Relaxed);
+        Ok((asked > 0).then(|| paid(0.03)))
     }
 }
 
@@ -188,6 +207,16 @@ impl World {
         }
     }
 
+    fn agent(&self) -> Agent {
+        Agent::new(
+            self.library.clone(),
+            self.script.clone(),
+            self.painter.clone(),
+            self.web.clone(),
+            self.expenses.clone(),
+        )
+    }
+
     fn chapter(&self, title: &str, content: &str) {
         let chapter = self.library.create_chapter(&self.book.id, title, "", None).unwrap();
         self.library.write_chapter(&self.book.id, &chapter.id, content).unwrap();
@@ -201,7 +230,7 @@ impl World {
     fn request(&self) -> RunRequest {
         RunRequest {
             book: self.book.id.clone(),
-            prompt: "Do it".into(),
+            prompt: "Can you do it?".into(),
             chapter: None,
             selection: None,
             surroundings: None,
@@ -219,13 +248,7 @@ impl World {
         request: RunRequest,
         stop: impl Fn(&AgentEvent) -> bool + Send + Sync,
     ) -> Vec<AgentEvent> {
-        let agent = Agent::new(
-            self.library.clone(),
-            self.script.clone(),
-            self.painter.clone(),
-            self.web.clone(),
-            self.expenses.clone(),
-        );
+        let agent = self.agent();
         let events = Mutex::new(Vec::new());
         let cancel = CancellationToken::new();
         let emit = |event: AgentEvent| {
@@ -280,12 +303,19 @@ async fn writes_a_chapter_from_nothing() {
     world.library.restore(&world.book.id, &checkpoint).unwrap();
     assert!(world.library.book(&world.book.id).unwrap().chapters.is_empty());
     let conversation = world.library.conversation(&world.book.id).unwrap();
-    assert!(conversation[1].checkpoint.is_none(), "it is not offered twice");
+    assert!(conversation[1].undone);
+    // And put back.
+    let back = conversation[1].checkpoint.clone().unwrap();
+    world.library.restore(&world.book.id, &back).unwrap();
+    assert_eq!(world.content(0), "The lamp was out.");
+    assert!(!world.library.conversation(&world.book.id).unwrap()[1].undone);
+    world.library.forget_last_turn(&world.book.id).unwrap();
+    assert!(world.library.conversation(&world.book.id).unwrap().is_empty());
 }
 
 #[tokio::test]
 async fn the_opening_prompt_describes_the_book() {
-    let world = World::new(vec![Turn::Say("Noted.")]);
+    let world = World::new(vec![Turn::Say("Which words?")]);
     world.chapter("Dusk", "The sea was flat.");
     let chapter = world.library.book(&world.book.id).unwrap().chapters[0].id.clone();
     let request = RunRequest {
@@ -359,6 +389,78 @@ async fn stopping_never_replaces_a_text_with_half_of_another() {
     world.chapter("Dusk", "The sea was flat.");
     world.run_until(world.request(), |e| matches!(e, AgentEvent::Prose { .. })).await;
     assert_eq!(world.content(0), "The sea was flat.");
+}
+
+#[tokio::test]
+async fn a_text_cut_off_or_badly_written_down_is_saved() {
+    let world = World::new(vec![
+        Turn::CutOff("append_to_chapter", r#"{"chapter": 1, "content": "The wind rose. Then"#),
+        // No quotation mark at the end, a quoted number, and real line breaks.
+        Turn::CutOff("append_to_chapter", "{\"chapter\": \"1\", \"content\": \"Rain.\n\nMore."),
+        Turn::Say("Done."),
+    ]);
+    world.chapter("Dusk", "The sea was flat.");
+    world.run(world.request()).await;
+    assert_eq!(world.content(0), "The sea was flat.\n\nThe wind rose.\n\nRain.\n\nMore.");
+    let requests = world.script.requests.lock().unwrap();
+    assert!(
+        matches!(requests[1].messages.last(), Some(Message::ToolResult { content, .. }) if content.contains("…The wind rose.\n"))
+    );
+    let conversation = world.library.conversation(&world.book.id).unwrap();
+    assert!(conversation[1].actions.iter().all(|action| action.ok));
+}
+
+#[tokio::test]
+async fn a_text_that_never_fits_is_not_paid_for_again_and_again() {
+    let cut = || Turn::CutOff("write_chapter", r#"{"chapter": 1, "content": "New. And"#);
+    let world = World::new(vec![cut(), cut(), cut()]);
+    world.chapter("Dusk", "The sea was flat.");
+    let events = world.run(world.request()).await;
+    assert!(matches!(events.last(), Some(AgentEvent::Failed { code, .. }) if code == "provider"));
+    assert_eq!(world.content(0), "The sea was flat.");
+}
+
+#[tokio::test]
+async fn a_model_that_only_promises_a_text_is_asked_for_it_once() {
+    let request =
+        |world: &World| RunRequest { skill: Some("write-chapter".into()), ..world.request() };
+    let world = World::new(vec![
+        Turn::Say("I will write it now."),
+        Turn::Call(vec![("append_to_chapter", json!({"chapter": 1, "content": "Rain."}))]),
+        Turn::Say("It is there."),
+    ]);
+    world.chapter("Dusk", "The sea was flat.");
+    world.run(request(&world)).await;
+    assert_eq!(world.content(0), "The sea was flat.\n\nRain.");
+
+    let world = World::new(vec![Turn::Say("I will."), Turn::Say("The book is unchanged.")]);
+    let events = world.run(request(&world)).await;
+    assert!(matches!(events.last(), Some(AgentEvent::Finished { .. })));
+}
+
+#[tokio::test]
+async fn an_empty_answer_is_a_failure_that_tells_its_cost() {
+    let world = World::new(vec![Turn::Say(""), Turn::Say("")]);
+    let events = world.run(world.request()).await;
+    assert!(matches!(events.last(), Some(AgentEvent::Failed { code, .. }) if code == "no_answer"));
+    let conversation = world.library.conversation(&world.book.id).unwrap();
+    assert_eq!(conversation[0].text, "Can you do it?");
+    assert_eq!(conversation[1].interruption, Some(Interruption::Failed("no_answer".into())));
+    assert!((conversation[1].cost - 0.02).abs() < 1e-9);
+}
+
+#[tokio::test(start_paused = true)]
+async fn what_a_stopped_answer_costs_is_looked_up() {
+    let world = World::new(vec![Turn::Think]);
+    let events = world.run_until(world.request(), |e| matches!(e, AgentEvent::Text { .. })).await;
+    assert_eq!(events.last(), Some(&AgentEvent::Cancelled));
+    let conversation = world.library.conversation(&world.book.id).unwrap();
+    assert_eq!(conversation[1].interruption, Some(Interruption::Stopped));
+    assert!(world.expenses.load().unwrap().is_empty());
+    tokio::time::sleep(std::time::Duration::from_secs(30)).await;
+    let expenses = world.expenses.load().unwrap();
+    assert_eq!(expenses.len(), 1);
+    assert_eq!(expenses[0].usage, paid(0.03));
 }
 
 #[tokio::test]
@@ -658,6 +760,7 @@ async fn a_story_goes_on_ahead_of_its_reader() {
         details: "Grey eyes.".into(),
         pinned: true,
         related: Vec::new(),
+        portrait: None,
     };
     world.library.save_context(&world.book.id, None, ada).unwrap();
     world.library.start_auto(&world.book.id).unwrap();
@@ -802,13 +905,15 @@ async fn context_is_updated_by_name() {
 }
 
 #[tokio::test]
-async fn a_failure_before_any_work_leaves_no_trace() {
+async fn a_failure_before_any_work_keeps_the_request() {
     let world = World::new(vec![Turn::Fail(|| Error::PaymentRequired)]);
     let events = world.run(world.request()).await;
     assert!(
         matches!(events.as_slice(), [AgentEvent::Failed { code, .. }] if code == "payment_required")
     );
-    assert!(world.library.conversation(&world.book.id).unwrap().is_empty());
+    let conversation = world.library.conversation(&world.book.id).unwrap();
+    assert_eq!(conversation[0].text, "Can you do it?");
+    assert!(conversation[1].is_void() && conversation[1].cost == 0.0);
 }
 
 #[tokio::test(start_paused = true)]
@@ -906,4 +1011,75 @@ async fn a_language_must_be_a_code() {
     ]);
     world.run(world.request()).await;
     assert_eq!(world.library.book(&world.book.id).unwrap().details.title, "The Lamp");
+}
+
+#[tokio::test]
+async fn a_character_gets_a_portrait_without_a_word_in_the_conversation() {
+    let mut world = World::new(vec![]);
+    world.settings.image_style = "Ink".into();
+    let data = bookmark_core::context::ContextData {
+        kind: ContextKind::Character,
+        name: "Ada".into(),
+        summary: "Clockmaker of forty".into(),
+        details: "Grey eyes.".into(),
+        pinned: false,
+        related: Vec::new(),
+        portrait: None,
+    };
+    let ada = world.library.save_context(&world.book.id, None, data).unwrap().id;
+    world.agent().draw_portrait(&world.book.id, &ada, &world.settings).await.unwrap();
+    let drawn = world.painter.0.lock().unwrap()[0].clone();
+    assert_eq!(drawn.model, world.settings.image_model);
+    let asked = drawn.prompt;
+    assert!(asked.contains("Clockmaker of forty") && asked.contains("Grey eyes."));
+    assert!(asked.contains("Art direction: Ink"));
+    let entries = world.library.context(&world.book.id).unwrap();
+    let portrait = entries[0].data.portrait.clone().unwrap();
+    assert!(world.library.image(&world.book.id, &portrait).is_ok());
+    assert_eq!(world.expenses.0.lock().unwrap().len(), 1);
+    assert!(world.library.conversation(&world.book.id).unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn the_cast_is_noted_without_the_secrets_of_the_story() {
+    let scenes = |start: &str, name: &str| {
+        json!({"scenes": [
+            {"start": "The boat", "present": [{"name": "Ada", "why": "Leaves home"}]},
+            {"start": start, "present": [{"name": name, "why": "Rings the bell"}]},
+        ]})
+    };
+    let world = World::new(vec![
+        Turn::Say("Ada is there."),
+        Turn::Call(vec![("report_cast", json!({"scenes": []}))]),
+    ]);
+    world.chapter("One", "The boat left.\n\nA bell rang. Marec was there.");
+    let secret = bookmark_core::context::ContextData {
+        kind: ContextKind::Character,
+        name: "Marec".into(),
+        summary: "The murderer".into(),
+        details: String::new(),
+        pinned: true,
+        related: Vec::new(),
+        portrait: None,
+    };
+    world.library.save_context(&world.book.id, None, secret).unwrap();
+    let book = world.library.book(&world.book.id).unwrap();
+    let chapter = book.chapters[0].id.clone();
+    let agent = world.agent();
+    let failed = agent.note_cast(&book.id, &chapter, &world.settings).await;
+    assert!(failed.is_err(), "it was asked twice, and not more");
+
+    world
+        .script
+        .turns
+        .lock()
+        .unwrap()
+        .push_back(Turn::Call(vec![("report_cast", scenes("A bell rang.", "Marec"))]));
+    agent.note_cast(&book.id, &chapter, &world.settings).await.unwrap();
+    let cast = world.library.book(&book.id).unwrap().chapters[0].cast.clone().unwrap();
+    assert_eq!(cast.scenes.len(), 2);
+    let requests = world.script.requests.lock().unwrap();
+    for message in requests.iter().flat_map(|request| &request.messages) {
+        assert!(!format!("{message:?}").contains("murderer"));
+    }
 }

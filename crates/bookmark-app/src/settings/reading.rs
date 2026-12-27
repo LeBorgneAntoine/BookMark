@@ -1,4 +1,4 @@
-use bookmark_core::settings::{Margins, PageTurn, Paper, ParagraphStyle, TurnSpeed};
+use bookmark_core::settings::{Margins, PageTurn, Paper, ParagraphStyle, Reader, TurnSpeed};
 use bookmark_typeset::{BookFont, NoImages, Opening, PAGE_HEIGHT, PAGE_WIDTH, Place};
 use bookmark_ui::{
     Choice, ChoiceState, Dropdown, IconName, Row, Section, Toggle, choose, icon_button,
@@ -170,6 +170,36 @@ impl SettingsView {
                     current.drop_caps,
                     |value, _, cx| change(cx, |settings| settings.book.drop_caps = value),
                 )));
+        let readers = [
+            (Reader::Book, tr!("reading.book")),
+            (Reader::Scroll, tr!("reading.scroll")),
+            (Reader::Full, tr!("reading.full")),
+        ];
+        let reader = Section::new(tr!("reading.reader"))
+            .child(Row::new(tr!("reading.view")).hint(tr!("reading.view_hint")).child(pick(
+                "reader",
+                readers,
+                current.reader,
+                |value, cx| change(cx, |settings| settings.book.reader = value),
+            )))
+            .when(current.reader == Reader::Scroll, |this| {
+                this.child(Row::new(tr!("reading.scroll_size")).child(stepper(
+                    "scroll-size",
+                    tr!("reading.scroll_size"),
+                    current.scroll_size.to_string(),
+                    (current.scroll_size, 2, 16, 48),
+                    |value, cx| change(cx, |settings| settings.book.scroll_size = value),
+                )))
+            })
+            .when(current.reader == Reader::Full, |this| {
+                this.child(Row::new(tr!("reading.full_size")).child(stepper(
+                    "full-size",
+                    tr!("reading.full_size"),
+                    current.full_size.to_string(),
+                    (current.full_size, 2, 16, 60),
+                    |value, cx| change(cx, |settings| settings.book.full_size = value),
+                )))
+            });
         let page = Section::new(tr!("reading.page"))
             .child(Row::new(tr!("reading.paper")).child(pick(
                 "paper",
@@ -214,6 +244,13 @@ impl SettingsView {
                     |value, _, cx| change(cx, |settings| settings.book.follow_writing = value),
                 ),
             ));
-        v_flex().gap_6().child(preview).child(text).child(page).child(turning).into_any_element()
+        v_flex()
+            .gap_6()
+            .child(preview)
+            .child(reader)
+            .child(text)
+            .child(page)
+            .child(turning)
+            .into_any_element()
     }
 }

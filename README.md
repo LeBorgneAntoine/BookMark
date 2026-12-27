@@ -23,12 +23,16 @@ BookMark tells you when a new version exists and installs it when you agree. Upd
 ## What it does
 
 - **A real book.** Two pages of textured paper that curl under the mouse, justified and hyphenated text, drop caps, a table of contents.
+- **Or one wide column.** Switch to scrolling for larger text, and back, without losing your place.
+- **Or the whole screen.** Two pages that touch every edge, with nothing but paper around the text, which you can make larger. The buttons and the prompt come when the pointer goes to the top or the bottom.
 - **Writing you direct.** Turn on edit mode, then click a paragraph to change it, or select a passage to have it rewritten, expanded, shortened or illustrated. Or open the whole chapter as a manuscript. Everything the AI changes can be undone.
 - **Choices.** After each chapter, the last page offers three directions. Pick one, ask for others or write your own, and the AI takes the story there.
 - **Auto story.** The story writes itself as you read, about five pages ahead, and waits when you stop. Tell it what you would like to happen, or ask for the end.
 - **Second reader.** Another reader, with a model of its own if you like, rereads a chapter when you ask, or every new one, and suggests small corrections. You see each one on the page, then accept or refuse it.
 - **Export.** Save a book as an EPUB for e-readers, or as a PDF in paperback format to print, with its cover and pictures.
 - **Story memory.** Characters, places, relationships, events, objects, rules of the world and notes. The AI reads it before it writes, and adds to it. It stays closed, behind a warning, so that it spoils nothing.
+- **Faces.** Every new character gets a portrait, unless you prefer not.
+- **Who is here.** A panel lists the characters of the pages you are reading and why they are there, without spoiling what follows.
 - **Facts.** The AI looks things up on the web when the story leans on something real, and shows its sources.
 - **Skills.** Instructions that teach the AI how to begin a book, hold a reader, plant a twist, write dialogue, polish, illustrate and more. They are lessons with steps and examples, so that small, cheap models can follow them. Add your own as Markdown files: see [Writing skills](docs/SKILLS.md).
 - **Your look.** Three themes, accents, six typefaces, paper colours and texture, margins, text size, page-turn effects.
@@ -45,6 +49,8 @@ Books are plain JSON and Markdown files in `Documents\BookMark`. BookMark sends 
 | Key | Action |
 | --- | --- |
 | `←` `→`, `Page Up` `Page Down`, `Space` | Turn the page |
+| `↑` `↓`, `Ctrl` with `+` `-` or the wheel | Scroll, and change the size of the text, in the scrolling reader. The size also changes on the full screen |
+| `F11`, `Esc` | Read on the full screen, and leave it |
 | `Home` `End` | First or last page |
 | `Enter`, `Shift+Enter` | Send the message, new line |
 | `Ctrl+,` | Settings |

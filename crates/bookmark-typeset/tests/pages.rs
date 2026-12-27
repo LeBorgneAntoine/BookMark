@@ -5,7 +5,7 @@
 use std::{path::PathBuf, sync::Arc};
 
 use bookmark_typeset::{
-    BlockKind, Closing, Color, Cover, Entry, GlyphRun, Images, Margins, NoImages, Opening,
+    BlockKind, Closing, Color, Cover, Entry, Format, GlyphRun, Images, Margins, NoImages, Opening,
     PAGE_WIDTH, Page, PageLook, PageStyle, Place, Rect, RgbaImage, Sheet, Side, Typesetter, parse,
 };
 
@@ -99,6 +99,30 @@ fn every_word_is_printed_once_and_inside_the_text_area() {
         for (at, c) in source[block.source.clone()].char_indices() {
             let at = block.source.start + at;
             assert!(seen[at] || c == '*' || c.is_whitespace(), "missing {c:?} at {at}");
+        }
+    }
+}
+
+#[test]
+fn pages_of_any_shape_keep_their_text_in_the_middle() {
+    let mut typesetter = Typesetter::new();
+    let source = prose();
+    for (width, height) in [(613.0, 690.0), (824.0, 690.0), (480.0, 1700.0)] {
+        for font_size in [10.0, 17.0, 38.0] {
+            let style =
+                PageStyle { format: Format::Sheet { width, height }, font_size, ..french() };
+            let (_, pages) = typesetter.chapter(&style, &opening(), &source, &NoImages);
+            let area = style.text_area(Side::Left);
+            assert!(area.y + area.height <= height - 60.0);
+            for rect in pages.iter().flat_map(|page| page.areas(&(0..source.len()))) {
+                assert!(rect.x + rect.width <= area.width + 1.0, "{rect:?}");
+                assert!(rect.y + rect.height <= area.height + 0.5, "{rect:?}");
+            }
+            let place = at(3, Some("3"));
+            let image = typesetter.render(Some(&pages[0]), &style, LOOK, place, 1.5, &NoImages);
+            let size = ((width * 1.5).round() as u32, (height * 1.5).round() as u32);
+            assert_eq!(image.dimensions(), size);
+            write(&format!("sheet-{width}-{font_size}"), &image);
         }
     }
 }
@@ -305,4 +329,36 @@ fn draws_covers() {
         assert!(!is_blank(&image));
         write(name, &image);
     }
+}
+
+#[test]
+fn a_scrolling_text_keeps_its_lines_and_proportions_at_any_size() {
+    let mut typesetter = Typesetter::new();
+    let source = format!("{}\n\n> {FRENCH}\n\n## Plus tard\n\n{FRENCH}", prose());
+    let mut at = |size: f32, columns: f32| {
+        let format = Format::Scroll { width: size * columns };
+        let style = PageStyle { font_size: size, format, ..french() };
+        typesetter.chapter(&style, &opening(), &source, &NoImages).1
+    };
+    let small = at(16.0, 40.0);
+    for size in [18.0, 24.0, 26.0, 40.0] {
+        let large = at(size, 40.0);
+        assert_eq!(small.len(), large.len());
+        assert!(small.iter().zip(&large).all(|(small, large)| large.is_set_like(small)), "{size}");
+    }
+    let narrow = at(16.0, 30.0);
+    assert!(!small.iter().zip(&narrow).all(|(small, narrow)| narrow.is_set_like(small)));
+}
+
+#[test]
+fn strips_have_no_paper_of_their_own() {
+    let mut typesetter = Typesetter::new();
+    let style = PageStyle { format: Format::Scroll { width: 600.0 }, ..french() };
+    let (_, strips) = typesetter.chapter(&style, &opening(), FRENCH, &NoImages);
+    let image = typesetter.render_strip(&strips[0], &style, LOOK, 1.5, &NoImages);
+    let Color(r, g, b) = LOOK.ink;
+    // Laid over any paper, only the ink shows.
+    assert!(image.pixels().all(|dot| dot.0[..3] == [r, g, b]));
+    assert_eq!(image.get_pixel(0, 0).0[3], 0);
+    assert!(image.pixels().any(|dot| dot.0[3] == 255));
 }

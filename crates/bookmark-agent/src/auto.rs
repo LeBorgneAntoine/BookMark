@@ -18,6 +18,7 @@ use crate::{
     events::{AgentEvent, Change, ProseMode},
     prompt,
     run::{Agent, Emit, End, Transcript},
+    text::whole_sentences,
     tools::ToolContext,
 };
 
@@ -132,20 +133,6 @@ fn title_from(prose: &str) -> String {
     title.trim_matches(|c: char| !c.is_alphanumeric()).to_owned()
 }
 
-/// An interrupted text, up to its last whole sentence.
-fn whole_sentences(text: &str) -> &str {
-    let mut end = 0;
-    let mut closed = false;
-    for (at, c) in text.char_indices() {
-        if closed && c.is_whitespace() {
-            end = at;
-        }
-        closed = matches!(c, '.' | '!' | '?' | '…')
-            || (closed && matches!(c, '"' | '”' | '’' | '»' | '*' | ')' | '\u{202f}' | '\u{a0}'));
-    }
-    if closed { text } else { text[..end].trim_end() }
-}
-
 /// "character | Odile | An examiner who lies", one on each line.
 fn memories(text: &str) -> Vec<(ContextKind, &str, &str)> {
     let mut found: Vec<_> = text
@@ -181,6 +168,7 @@ fn remembered(
                 details: String::new(),
                 pinned: false,
                 related: Vec::new(),
+                portrait: None,
             };
             (None, data)
         }
@@ -287,7 +275,7 @@ impl Agent {
                 tokio::select! {
                     biased;
                     () = cancel.cancelled() => None,
-                    answer = self.stream(request, &mut sink) => Some(answer),
+                    answer = self.stream(request, context.book, &mut sink) => Some(answer),
                 }
             };
             if let Some(Ok(completion)) = &answer {

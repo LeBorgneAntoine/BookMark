@@ -24,12 +24,16 @@ pub enum Error {
     Unauthorized,
     #[error("not enough credits")]
     PaymentRequired,
+    #[error("{0} cannot draw a picture from words")]
+    CannotDraw(String),
     #[error("the provider refused the request: {0}")]
     Refused(String),
     #[error("too many requests")]
     RateLimited,
     #[error("network error: {0}")]
     Network(String),
+    #[error("the model ended its answer without saying or doing anything")]
+    NoAnswer,
     #[error("AI provider error: {0}")]
     Provider(String),
 }
@@ -45,9 +49,11 @@ impl Error {
             Self::MissingApiKey => "missing_api_key",
             Self::Unauthorized => "unauthorized",
             Self::PaymentRequired => "payment_required",
+            Self::CannotDraw(_) => "cannot_draw",
             Self::Refused(_) => "refused",
             Self::RateLimited => "rate_limited",
             Self::Network(_) => "network",
+            Self::NoAnswer => "no_answer",
             Self::Provider(_) => "provider",
         }
     }

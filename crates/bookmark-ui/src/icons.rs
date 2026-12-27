@@ -6,6 +6,8 @@ use gpui_kit_assets::{Assets as ComponentIcons, icon_assets};
 icon_assets!(
     AppIcons,
     [
+        AArrowDown,
+        AArrowUp,
         ArrowDown,
         ArrowUp,
         Bookmark,
@@ -31,6 +33,8 @@ icon_assets!(
         EyeOff,
         Feather,
         FolderOpen,
+        Fullscreen,
+        GalleryVertical,
         Glasses,
         Globe,
         Heart,
@@ -50,6 +54,7 @@ icon_assets!(
         PinOff,
         Plus,
         Printer,
+        Redo2,
         RefreshCw,
         Scroll,
         Search,
@@ -61,6 +66,7 @@ icon_assets!(
         Type,
         Undo2,
         User,
+        Users,
         WandSparkles,
         X
     ]

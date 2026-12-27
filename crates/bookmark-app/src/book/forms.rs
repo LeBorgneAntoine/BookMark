@@ -11,21 +11,23 @@ use bookmark_ui::{
     ActiveTokens as _, Choice, ChoiceState, Dropdown, IconName, Swatch, Toggle, caption, choose,
 };
 use gpui::{
-    AppContext as _, Context, Entity, EventEmitter, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _, Window,
-    div, prelude::FluentBuilder as _, px, rems,
+    AnyElement, AppContext as _, Context, Entity, EventEmitter, InteractiveElement as _,
+    IntoElement, ParentElement as _, Render, SharedString, StatefulInteractiveElement as _,
+    Styled as _, Window, div, prelude::FluentBuilder as _, px, rems,
 };
 use gpui_component::{
-    Icon, Sizable as _,
+    Disableable as _, Icon, Sizable as _,
     button::{Button, ButtonVariants as _},
     h_flex,
     input::{Input, InputState, Textarea, TextareaState},
     v_flex,
 };
 
+use super::portraits::{Portraits, face};
 use crate::{
     covers::cloth,
     dialogs::{Form, report},
+    preferences::settings,
     services::services,
     tr,
 };
@@ -326,6 +328,9 @@ pub struct ContextForm {
     details: Entity<TextareaState>,
     pinned: bool,
     related: Vec<ContextId>,
+    portraits: Entity<Portraits>,
+    /// Whether a new character is drawn once it is saved.
+    draw: bool,
     /// Everything this entry can be linked to.
     others: Vec<(ContextId, ContextKind, SharedString)>,
 }
@@ -338,6 +343,7 @@ impl ContextForm {
         kind: ContextKind,
         entry: Option<&ContextEntry>,
         all: &[ContextEntry],
+        portraits: Entity<Portraits>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -348,12 +354,16 @@ impl ContextForm {
             details: String::new(),
             pinned: false,
             related: Vec::new(),
+            portrait: None,
         };
         let data = entry.map_or(&empty, |entry| &entry.data);
         let name = line(&data.name, tr!("context.name_hint"), window, cx);
         name.update(cx, |name, cx| name.focus(window, cx));
         let id = entry.map(|entry| entry.id.clone());
+        cx.observe(&portraits, |_, _, cx| cx.notify()).detach();
         Self {
+            draw: settings(cx).ai.portraits,
+            portraits,
             book,
             kind: data.kind,
             name,
@@ -371,6 +381,104 @@ impl ContextForm {
     }
 }
 
+impl ContextForm {
+    /// Whether to draw the character just added. `None` if there is nobody new to draw.
+    pub fn wants_portrait(&self) -> Option<bool> {
+        (self.entry.is_none() && self.kind == ContextKind::Character).then_some(self.draw)
+    }
+
+    /// The portrait of a character, with what can be done about it.
+    fn portrait(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if self.kind != ContextKind::Character {
+            return None;
+        }
+        let t = cx.tokens();
+        let Some(id) = self.entry.clone() else {
+            return Some(
+                h_flex()
+                    .justify_between()
+                    .gap_4()
+                    .child(
+                        v_flex().child(tr!("portrait.draw")).child(
+                            div()
+                                .text_size(rems(0.86))
+                                .text_color(t.soft)
+                                .child(tr!("portrait.draw_hint")),
+                        ),
+                    )
+                    .child(Toggle::new(
+                        "draw-portrait",
+                        tr!("portrait.draw"),
+                        self.draw,
+                        cx.processor(|this, draw, _, cx| {
+                            this.draw = draw;
+                            cx.notify();
+                        }),
+                    ))
+                    .into_any_element(),
+            );
+        };
+        let name = self.name.read(cx).value().to_string();
+        let picture = face(&self.portraits, Some(&id), &name, px(104.0), window, cx);
+        let portraits = self.portraits.read(cx);
+        let (has, busy) = (portraits.has(&id), portraits.is_drawing(&id));
+        let failure = portraits.failure(&id);
+        let removed = id.clone();
+        Some(
+            h_flex()
+                .gap_4()
+                .child(picture)
+                .child(
+                    v_flex()
+                        .flex_1()
+                        .min_w_0()
+                        .gap_2()
+                        .items_start()
+                        .child(
+                            Button::new("draw-portrait")
+                                .small()
+                                .icon(Icon::new(IconName::WandSparkles))
+                                .label(if has {
+                                    tr!("portrait.redraw")
+                                } else {
+                                    tr!("portrait.draw")
+                                })
+                                .disabled(busy)
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.portraits
+                                        .update(cx, |portraits, cx| portraits.draw(id.clone(), cx));
+                                })),
+                        )
+                        .when(has, |this| {
+                            this.child(
+                                Button::new("remove-portrait")
+                                    .small()
+                                    .ghost()
+                                    .icon(Icon::new(IconName::X))
+                                    .label(tr!("portrait.remove"))
+                                    .disabled(busy)
+                                    .on_click(cx.listener(move |this, _, window, cx| {
+                                        let result = this.portraits.update(cx, |portraits, cx| {
+                                            portraits.remove(&removed, cx)
+                                        });
+                                        if let Err(error) = result {
+                                            report(&error, window, cx);
+                                        }
+                                    })),
+                            )
+                        })
+                        .child(
+                            div()
+                                .text_size(rems(0.86))
+                                .text_color(if failure.is_some() { t.danger } else { t.soft })
+                                .child(failure.unwrap_or_else(|| tr!("portrait.from_notes"))),
+                        ),
+                )
+                .into_any_element(),
+        )
+    }
+}
+
 impl Form for ContextForm {
     fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let services = services(cx);
@@ -381,6 +489,8 @@ impl Form for ContextForm {
             details: self.details.read(cx).value().to_string(),
             pinned: self.pinned,
             related: self.related.clone(),
+            // What is drawn stays with its character.
+            portrait: None,
         };
         let saved = if services.is_busy(&self.book) {
             Err(Error::Busy)
@@ -401,8 +511,11 @@ impl Form for ContextForm {
 }
 
 impl Render for ContextForm {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = cx.tokens();
+        // A face comes first; the wish for one, after what it is drawn from.
+        let portrait = self.portrait(window, cx);
+        let (face, wish) = if self.entry.is_some() { (portrait, None) } else { (None, portrait) };
         let kinds = ContextKind::ALL.map(|kind| {
             Button::new(kind.as_str())
                 .small()
@@ -449,6 +562,7 @@ impl Render for ContextForm {
         v_flex()
             .gap_4()
             .child(h_flex().flex_wrap().gap_1().children(kinds))
+            .children(face)
             .child(field(tr!("context.name"), Input::new(&self.name), cx))
             .child(field(tr!("context.summary"), Input::new(&self.summary), cx))
             .child(field(tr!("context.details"), Textarea::new(&self.details), cx))
@@ -462,6 +576,7 @@ impl Render for ContextForm {
                     .children(others);
                 this.child(field(tr!("context.related"), list, cx))
             })
+            .children(wish)
             .child(
                 h_flex()
                     .justify_between()

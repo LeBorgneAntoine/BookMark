@@ -107,6 +107,7 @@ impl Tool for SaveContext {
             details: args.details,
             pinned: existing.is_some_and(|e| e.data.pinned),
             related: related.into_iter().filter_map(|(_, e)| Some(e?.id.clone())).collect(),
+            portrait: None,
         };
         context.prepare_change()?;
         let id = existing.map(|e| e.id.clone());

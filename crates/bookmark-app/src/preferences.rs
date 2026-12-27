@@ -6,12 +6,14 @@ use bookmark_core::{
     book::{BookDetails, Division},
     settings::{self as core, Settings},
 };
-use bookmark_typeset::{BookFont, Color, Margins, PageLook, PageStyle};
+use bookmark_typeset::{
+    BookFont, Color, Format, Margins, PAGE_HEIGHT, PAGE_WIDTH, PageLook, PageStyle,
+};
 use bookmark_ui::{
     motion,
     theme::{self, Accent, Look, Scheme},
 };
-use gpui::{App, Global, SharedString, Task, WindowAppearance};
+use gpui::{App, Global, Pixels, SharedString, Size, Task, WindowAppearance};
 
 use crate::{i18n, services::services};
 
@@ -111,6 +113,7 @@ pub fn accent(accent: core::Accent) -> Accent {
 pub fn page_style(settings: &Settings, language: &str) -> PageStyle {
     let book = &settings.book;
     PageStyle {
+        format: Format::Page,
         font: BookFont::from_key(&book.font),
         font_size: book.font_size as f32,
         line_height: book.line_height as f32 / 100.0,
@@ -137,6 +140,29 @@ pub fn book_style(settings: &Settings, details: &BookDetails) -> PageStyle {
     }
 }
 
+/// The same book in one column, on paper this wide. The margins of the pages become a limit to
+/// the length of its lines: beyond, the eye no longer finds the next one.
+pub fn scroll_style(settings: &Settings, details: &BookDetails, paper: f32) -> PageStyle {
+    let size = settings.book.scroll_size as f32;
+    let style = PageStyle { font_size: size, ..book_style(settings, details) };
+    let width = (paper - 112.0).min(style.longest_line()).max(280.0).floor();
+    PageStyle { format: Format::Scroll { width }, ..style }
+}
+
+/// The same book on two pages that fill this room together. The size of the text is that on
+/// the screen, whatever the size of the pages.
+pub fn full_style(settings: &Settings, details: &BookDetails, room: Size<Pixels>) -> PageStyle {
+    let (width, height) = (f32::from(room.width) / 2.0, f32::from(room.height));
+    // A page is never narrower nor lower than that of a book: what is printed on it is made
+    // for that size.
+    let unit = (width / PAGE_WIDTH).min(height / PAGE_HEIGHT).max(0.1);
+    PageStyle {
+        format: Format::Sheet { width: width / unit, height: height / unit },
+        font_size: settings.book.full_size as f32 / unit,
+        ..book_style(settings, details)
+    }
+}
+
 pub fn page_look(book: &core::BookSettings) -> PageLook {
     let (paper, ink) = match book.paper {
         core::Paper::Ivory => (Color(246, 241, 230), Color(43, 38, 34)),
@@ -149,6 +175,8 @@ pub fn page_look(book: &core::BookSettings) -> PageLook {
 
 #[cfg(test)]
 mod tests {
+    use gpui::px;
+
     use super::*;
 
     #[test]
@@ -161,5 +189,39 @@ mod tests {
         let verse = book_style(&settings, &details);
         assert!(!verse.indent && !verse.justify && !verse.drop_caps && verse.hyphenate.is_none());
         assert_eq!(verse.font_size, prose.font_size);
+    }
+
+    #[test]
+    fn scrolling_lines_fill_the_window_up_to_a_readable_length() {
+        let mut settings = Settings::default();
+        let details = BookDetails::default();
+        let width =
+            |settings: &Settings, paper| match scroll_style(settings, &details, paper).format {
+                Format::Scroll { width } => width,
+                _ => unreachable!(),
+            };
+        assert_eq!(width(&settings, 900.0), 788.0);
+        assert_eq!(width(&settings, 2400.0), 960.0);
+        assert_eq!(width(&settings, 200.0), 280.0);
+        settings.book.margins = core::Margins::Narrow;
+        assert_eq!(width(&settings, 2400.0), 2288.0);
+        assert!(scroll_style(&settings, &details, 900.0).font_size > 20.0);
+    }
+
+    #[test]
+    fn pages_as_large_as_the_screen_have_its_shape_and_the_text_its_size() {
+        let settings = Settings::default();
+        let details = BookDetails::default();
+        for (width, height) in [(1920.0, 1080.0), (3440.0, 1440.0), (1080.0, 1920.0)] {
+            let style = full_style(&settings, &details, gpui::size(px(width), px(height)));
+            let (page_width, page_height) = style.page_size();
+            let unit = height / page_height;
+            assert!((page_width * unit - width / 2.0).abs() < 0.01);
+            assert!(page_width >= PAGE_WIDTH - 0.01 && page_height >= PAGE_HEIGHT - 0.01);
+            assert!((style.font_size * unit - settings.book.full_size as f32).abs() < 0.01);
+            let text = style.text_area(bookmark_typeset::Side::Left);
+            assert!(text.width <= style.longest_line() + 0.01);
+            assert!(text.x >= 48.0 && text.x + text.width <= page_width - 48.0);
+        }
     }
 }

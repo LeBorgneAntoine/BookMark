@@ -84,6 +84,19 @@ contents:
   delete_title: "Supprimer le chapitre « %{title} » ?"
   delete_text: Son texte quitte le livre.
   deleted: Le chapitre a été supprimé.
+cast:
+  title: Qui est là
+  named: Aussi mentionnés
+  empty: Personne à montrer ici
+  empty_hint: "Les personnages des pages que vous lisez apparaissent ici. L’IA les retient en écrivant, et vous pouvez ajouter les vôtres à la mémoire de l’histoire."
+  reading: Lecture du chapitre pour dire pourquoi ils sont là…
+  failed: "Impossible de dire pourquoi ils sont là. %{reason}"
+portrait:
+  draw: Dessiner un portrait
+  draw_hint: L’illustrateur choisi dans les réglages le dessine d’après ce que vous avez écrit. Chaque portrait coûte une image.
+  redraw: Redessiner
+  remove: Retirer le portrait
+  from_notes: Dessiné d’après la ligne et les détails ci-dessous, une fois enregistrés.
 context:
   title: Mémoire de l’histoire
   add: Ajouter à la mémoire
@@ -126,6 +139,11 @@ context:
       one: Note
       many: Notes
 book:
+  smaller: Texte plus petit
+  larger: Texte plus grand
+  scroll: Vue défilante en plus grand
+  full: Livre en plein écran
+  leave_full: Quitter le plein écran
   menu: Livre et couverture
   begin: Laisser l’IA commencer ce livre
   edit: Modifier le texte
@@ -242,6 +260,14 @@ talk:
   cost: "%{amount} dépensés"
   undo: Annuler ces changements
   undone: Le livre est revenu à son état précédent.
+  redo: "Rétablir ces changements"
+  redone: "Les changements sont de retour dans le livre."
+  again: "Renvoie la même demande. Ce qu’elle avait changé est d’abord annulé."
+  edit: "Modifier et renvoyer"
+  copy: "Copier"
+  stopped: "Vous avez arrêté l’IA."
+  taken_back: "Annulé"
+  unchanged: "Livre inchangé"
   clear: Effacer la conversation
   clear_title: Effacer la conversation ?
   clear_text: L’IA oublie ce qui a été dit. Votre livre et la mémoire de l’histoire ne changent pas.
@@ -283,6 +309,14 @@ appearance:
   reduce_motion: Réduire les animations
   reduce_motion_hint: Les pages et les panneaux changent aussitôt.
 reading:
+  reader: Lecteur
+  view: Affichage
+  view_hint: Sur les pages d’un livre, en une colonne large comme la fenêtre, ou sur deux pages qui remplissent l’écran.
+  book: Livre
+  scroll: Défilement
+  scroll_size: Taille du texte en défilement
+  full: Plein écran
+  full_size: Taille du texte en plein écran
   text: Texte
   font: Police
   size: Taille du texte
@@ -320,6 +354,10 @@ reading:
   sample_title: La Chambre de la lampe
   sample: "Le gardien gravit lentement les dernières marches, une main sur la rampe froide. En bas, la mer s’était tue, comme elle le fait avant de changer d’avis.\n\nIl avait allumé cette lampe chaque soir pendant trente et un ans. Ce soir, pour la première fois, quelqu’un l’avait allumée avant lui.\n\n« Tu es en retard », dit une voix derrière la vitre.\n\nIl ne se retourna pas. Il est des voix que l’on reconnaît sans les avoir jamais entendues, et celle-ci l’attendait depuis l’hiver du naufrage."
 ai:
+  portraits: Portraits des personnages
+  portraits_hint: L’illustrateur choisi plus haut dessine chaque nouveau personnage, les vôtres comme ceux de l’IA. Chaque portrait coûte une image.
+  cast: Dire pourquoi les personnages sont là
+  cast_hint: "Quand « Qui est là » est ouvert, l’auteur lit une fois le chapitre pour l’expliquer. Sinon, le panneau cite le texte."
   account: Compte OpenRouter
   key: Clé d’API
   key_hint: Conservée dans le gestionnaire d’identification de Windows et envoyée uniquement à OpenRouter.
@@ -509,7 +547,9 @@ errors:
   missing_api_key: Ajoutez votre clé OpenRouter pour que l’IA puisse écrire.
   unauthorized: OpenRouter a refusé la clé. Vérifiez-la dans les réglages.
   payment_required: Votre compte OpenRouter n’a plus de crédit.
+  cannot_draw: L’illustrateur choisi ne sait pas dessiner d’après une description. Choisissez-en un autre dans Réglages › Intelligence artificielle.
   refused: Le modèle a refusé cette demande. Formulez-la autrement ou choisissez un autre modèle.
   rate_limited: Trop de demandes. Attendez un peu et réessayez.
   network: OpenRouter est injoignable. Vérifiez votre connexion.
+  no_answer: "Le modèle a réfléchi, mais n’a rien écrit. Réessayez ou choisissez un autre modèle."
   provider: Le modèle n’a pas répondu correctement. Réessayez ou choisissez-en un autre.

@@ -37,6 +37,32 @@ pub(crate) fn paginate(lines: Vec<Placed>, height: f32) -> Vec<Vec<Placed>> {
     pages
 }
 
+/// Cuts a text that scrolls into strips that can be drawn one by one. Laid end to end, they
+/// show no seam: nothing moves, and strips end between two paragraphs if they can. Each comes
+/// with its height.
+pub(crate) fn cut(lines: Vec<Placed>, height: f32) -> Vec<(Vec<Placed>, f32)> {
+    let mut strips = Vec::new();
+    let mut strip: Vec<Placed> = Vec::new();
+    let mut y = 0.0;
+    for (index, mut line) in lines.into_iter().enumerate() {
+        let new_block = strip.last().is_some_and(|last| last.block != line.block);
+        if y >= height && (new_block || (y >= height * 2.0 && !line.line.glued)) {
+            strips.push((std::mem::take(&mut strip), y));
+            y = 0.0;
+        }
+        if index > 0 {
+            y += line.line.space_before;
+        }
+        line.y = y;
+        y += line.line.height;
+        strip.push(line);
+    }
+    if !strip.is_empty() {
+        strips.push((strip, y));
+    }
+    strips
+}
+
 fn place(page: &mut Vec<Placed>, y: &mut f32, mut line: Placed) {
     if !page.is_empty() {
         *y += line.line.space_before;
@@ -94,5 +120,21 @@ mod tests {
         let pages = paginate(lines(&glued), 40.0);
         assert_eq!(pages.iter().map(Vec::len).sum::<usize>(), 9);
         assert!(pages.iter().all(|page| page.len() <= 4));
+    }
+
+    #[test]
+    fn strips_follow_each_other_without_a_seam() {
+        let mut text = lines(&[false; 12]);
+        for (index, line) in text.iter_mut().enumerate() {
+            line.block = Some(index / 4);
+        }
+        let strips = cut(text, 25.0);
+        let sizes: Vec<_> = strips.iter().map(|(lines, height)| (lines.len(), *height)).collect();
+        assert_eq!(sizes, [(4, 40.0); 3], "cut between paragraphs");
+        // A paragraph without end is cut all the same.
+        let strips = cut(lines(&[false; 12]), 25.0);
+        assert_eq!(strips.len(), 3);
+        assert_eq!(strips.iter().map(|(_, height)| height).sum::<f32>(), 120.0);
+        assert!(strips.iter().all(|(lines, _)| lines[0].y == 0.0));
     }
 }

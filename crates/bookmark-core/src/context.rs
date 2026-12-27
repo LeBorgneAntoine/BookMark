@@ -2,7 +2,10 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::{Error, Result, id::ContextId};
+use crate::{
+    Error, Result,
+    id::{ContextId, ImageId},
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -64,6 +67,9 @@ pub struct ContextData {
     /// Other entries this one is about, such as both sides of a relationship.
     #[serde(default)]
     pub related: Vec<ContextId>,
+    /// What a character looks like.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub portrait: Option<ImageId>,
 }
 
 impl ContextData {
