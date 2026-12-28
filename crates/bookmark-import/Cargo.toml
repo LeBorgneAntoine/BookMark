@@ -1,0 +1,22 @@
+[package]
+name = "bookmark-import"
+description = "Reads the files an author gives: the text of documents, pictures ready to be shown."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+bookmark-core.workspace = true
+encoding_rs = "0.8"
+image.workspace = true
+pdf-extract = "0.12"
+quick-xml = { version = "0.41", features = ["escape-html"] }
+thiserror.workspace = true
+zip = { version = "9", default-features = false, features = ["deflate-flate2"] }
+# Chooses how `zip` decompresses.
+flate2 = "1"

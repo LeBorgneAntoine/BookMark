@@ -14,6 +14,7 @@ mod cast;
 mod crossroads;
 mod draft;
 pub mod events;
+mod files;
 mod insist;
 mod portrait;
 mod prompt;

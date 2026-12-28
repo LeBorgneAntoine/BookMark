@@ -7,9 +7,10 @@ use std::sync::Arc;
 
 use bookmark_core::{
     Error, Library,
+    attachment::{Attachment, Given},
     book::{Book, BookDetails},
     context::{ContextData, ContextKind},
-    conversation::ConversationEntry,
+    conversation::{ConversationEntry, Subject},
     review::{RemarkKind, Suggestion},
 };
 use bookmark_storage::FileBookStore;
@@ -276,4 +277,43 @@ fn notes_on_the_cast_do_not_make_a_book_more_recent() {
     let after = library.book(&id).unwrap();
     assert_eq!(after.updated_at, before.updated_at);
     assert_eq!(after.chapters[0].cast, Some(cast));
+}
+
+#[test]
+fn documents_live_as_long_as_the_requests_they_came_with() {
+    let (dir, library) = library();
+    let id = book(&library, "Files").id;
+    let give = |name: &str| {
+        library.keep_file(&id, name, &Given::Document(format!("In {name}: “é”\r\n"))).unwrap()
+    };
+    let ask = |files: Vec<Attachment>| {
+        let mut asked = ConversationEntry::user("Read this.");
+        asked.subject = Some(Subject { files, ..Default::default() });
+        library.record_turn(&id, vec![asked, ConversationEntry::assistant("Done.")]).unwrap();
+    };
+    let read = |file: &Attachment| library.document(&id, file.document().unwrap());
+
+    let first = give("one.txt");
+    ask(vec![first.clone()]);
+    assert_eq!(read(&first).unwrap(), "In one.txt: “é”\r\n");
+    // Sending it again must find it again.
+    library.forget_last_turn(&id).unwrap();
+    ask(vec![first.clone()]);
+
+    // Something else in the folder is none of its business.
+    let stranger = dir.path().join(id.as_str()).join("files").join("mine.txt");
+    std::fs::write(&stranger, "Keep").unwrap();
+    let last = give("two.txt");
+    for _ in 0..99 {
+        ask(vec![last.clone()]);
+    }
+    assert!(read(&first).is_ok());
+    ask(vec![last.clone()]);
+    assert!(read(&first).is_err(), "its request is no longer remembered");
+    assert!(read(&last).is_ok() && stranger.exists());
+
+    library.clear_conversation(&id).unwrap();
+    assert!(read(&last).is_err());
+    // A book without any file has no folder for them.
+    library.clear_conversation(&book(&library, "Other").id).unwrap();
 }

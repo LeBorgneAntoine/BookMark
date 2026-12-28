@@ -12,6 +12,7 @@ use gpui_component::{
 
 use super::SettingsView;
 use crate::{
+    news,
     preferences::{change, settings},
     services::services,
     tr,
@@ -95,6 +96,23 @@ impl SettingsView {
                     },
                 ),
             ));
+        let help = Section::new(tr!("about.discover"))
+            .child(
+                Row::new(tr!("news.title")).hint(tr!("about.news_hint")).child(
+                    Button::new("news")
+                        .icon(Icon::new(IconName::Sparkles))
+                        .label(tr!("about.read"))
+                        .on_click(|_, window, cx| news::open(window, cx)),
+                ),
+            )
+            .child(
+                Row::new(tr!("about.tour")).hint(tr!("about.tour_hint")).child(
+                    Button::new("tour")
+                        .icon(Icon::new(IconName::MapPin))
+                        .label(tr!("about.start"))
+                        .on_click(|_, window, cx| news::start_tour(true, window, cx)),
+                ),
+            );
         let paths = &services(cx).paths;
         let folder = |id: &'static str, path: std::path::PathBuf| {
             Button::new(id)
@@ -121,6 +139,6 @@ impl SettingsView {
                     .on_click(|_, _, cx| cx.open_url(env!("CARGO_PKG_REPOSITORY"))),
             ),
         );
-        v_flex().gap_6().child(version).child(files).child(project).into_any_element()
+        v_flex().gap_6().child(version).child(help).child(files).child(project).into_any_element()
     }
 }

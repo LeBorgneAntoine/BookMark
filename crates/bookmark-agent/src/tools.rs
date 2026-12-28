@@ -5,6 +5,7 @@
 mod chapters;
 mod context;
 mod directions;
+mod files;
 mod images;
 mod search;
 mod skill;
@@ -15,6 +16,7 @@ use async_trait::async_trait;
 use bookmark_core::{
     Error, Library, Result,
     ai::{ImageModel, Source, ToolSpec, Usage, WebSearch},
+    attachment::Attachment,
     book::{Book, ChapterMeta},
     id::{BookId, ChapterId, CheckpointId},
     ports::ExpenseStore,
@@ -34,14 +36,16 @@ pub const CREATE_COVER: &str = "create_cover";
 pub const ILLUSTRATE_CHAPTER: &str = "illustrate_chapter";
 pub const LOAD_SKILL: &str = "load_skill";
 pub const SEARCH_WEB: &str = "search_web";
+pub const READ_DOCUMENT: &str = "read_document";
+pub const USE_PICTURE: &str = "use_picture";
 pub const OFFER_DIRECTIONS: &str = "offer_directions";
 
 #[async_trait]
 pub trait Tool: Send + Sync {
     fn spec(&self) -> ToolSpec;
 
-    /// Whether the author's settings allow it.
-    fn is_available(&self, _: &AiSettings) -> bool {
+    /// Whether it can be of use, and the author's settings allow it.
+    fn is_available(&self, _: &ToolContext<'_>) -> bool {
         true
     }
 
@@ -57,6 +61,8 @@ pub struct ToolContext<'a> {
     pub book: &'a BookId,
     pub expenses: &'a dyn ExpenseStore,
     pub ledger: Ledger,
+    /// What the author gave in this conversation, the latest first.
+    pub files: Vec<Attachment>,
 }
 
 /// What a run has spent and found, and how to undo it.
@@ -178,6 +184,8 @@ pub fn all() -> Vec<Box<dyn Tool>> {
         Box::new(context::SaveContext),
         Box::new(images::IllustrateChapter),
         Box::new(images::CreateCover),
+        Box::new(files::ReadDocument),
+        Box::new(files::UsePicture),
         Box::new(search::SearchWeb),
         Box::new(directions::OfferDirections),
     ]

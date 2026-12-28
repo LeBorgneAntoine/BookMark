@@ -54,6 +54,8 @@ impl Edge {
 pub(super) struct Edges {
     /// Whether the pages have the window for themselves.
     pub whole: bool,
+    /// Whether what is behind both edges is being shown to the author, by the tour.
+    pub guided: bool,
     top: Edge,
     bottom: Edge,
     ticked: Option<Instant>,
@@ -65,6 +67,7 @@ impl Edges {
     pub fn new() -> Self {
         Self {
             whole: false,
+            guided: false,
             top: Edge::new(),
             bottom: Edge::new(),
             ticked: None,
@@ -96,6 +99,16 @@ impl BookView {
     /// buttons around it.
     pub fn can_be_whole(&self) -> bool {
         self.manuscript.is_none()
+    }
+
+    /// During the tour everything is in sight, and nothing is written at the author's expense.
+    pub fn set_guided(&mut self, guided: bool, cx: &mut Context<Self>) {
+        if std::mem::replace(&mut self.edges.guided, guided) != guided {
+            if !guided {
+                self.keep_ahead(cx);
+            }
+            cx.notify();
+        }
     }
 
     /// Shows the prompt for a moment, when it has something to say.
@@ -153,9 +166,11 @@ impl BookView {
         let ticked = self.edges.ticked;
         let seconds = ticked.map_or(1.0 / 120.0, |ticked| (now - ticked).as_secs_f32()).min(0.05);
         let seconds = if cx.reduce_motion() { 10.0 } else { seconds };
-        let writes = self.talk_open || self.prompt.focus_handle(cx).is_focused(window);
-        let top = self.edges.top.advance(false, seconds);
-        let bottom = self.edges.bottom.advance(writes, seconds);
+        let gives = self.files.read(cx).is_dragged(cx) || !self.files.read(cx).is_empty();
+        let writes = gives || self.talk_open || self.prompt.focus_handle(cx).is_focused(window);
+        let guided = self.edges.guided;
+        let top = self.edges.top.advance(guided, seconds);
+        let bottom = self.edges.bottom.advance(writes || guided, seconds);
         let moves = top || bottom;
         self.edges.ticked = moves.then_some(now);
         if moves {

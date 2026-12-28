@@ -106,6 +106,7 @@ impl BookView {
             || self.reloading
             || self.travelling
             || self.away
+            || self.edges.guided
             || !settings(cx).ai.cast_notes
         {
             return;

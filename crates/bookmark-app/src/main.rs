@@ -7,11 +7,13 @@
 mod book;
 mod covers;
 mod dialogs;
+mod files;
 mod fonts;
 mod i18n;
 mod instance;
 mod library;
 mod logging;
+mod news;
 mod passage;
 mod paths;
 mod preferences;
@@ -63,6 +65,7 @@ fn start(services: Services, mut instance: Instance, cx: &mut App) {
     services::install(services, cx);
     preferences::install(cx);
     session::install(cx);
+    news::install(cx);
     covers::install(cx);
     updates::install(cx);
     shell::bind_keys(cx);

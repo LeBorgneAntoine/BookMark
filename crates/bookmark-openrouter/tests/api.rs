@@ -10,7 +10,8 @@ use bookmark_core::{
     Error, Result,
     ai::{
         ChatRequest, Completion, FinishReason, ImageModel, ImageRequest, ImageShape, Message,
-        Price, SearchRequest, Source, StreamEvent, TextModel, ToolCall, ToolSpec, Usage, WebSearch,
+        Picture, Price, SearchRequest, Source, StreamEvent, TextModel, ToolCall, ToolSpec, Usage,
+        WebSearch,
     },
     ports::SecretStore,
 };
@@ -393,4 +394,58 @@ async fn live_catalogues_match_the_parser() {
     assert!(images.iter().any(|m| m.id == defaults.image_model), "default image model is gone");
     let unknown = images.iter().filter(|m| m.price == Price::Unknown).count();
     assert!(unknown * 4 < images.len(), "{unknown} of {} prices are unknown", images.len());
+}
+
+#[tokio::test]
+async fn pictures_are_sent_with_their_names() {
+    let server = MockServer::start().await;
+    let answer =
+        sse(&[json!({"choices": [{"delta": {"content": "A face."}, "finish_reason": "stop"}]})]);
+    Mock::given(method("POST")).respond_with(answer).mount(&server).await;
+    let picture = Picture {
+        name: "ada.png".into(),
+        media_type: "image/png",
+        bytes: b"PNG".as_slice().into(),
+    };
+    let message = Message::UserWithPictures { text: "Who?".into(), pictures: vec![picture] };
+    let request = ChatRequest { messages: vec![message], ..request() };
+    client(&server).complete(request, &mut |_| {}).await.unwrap();
+    let sent: Value = server.received_requests().await.unwrap()[0].body_json().unwrap();
+    let url = format!("data:image/png;base64,{}", STANDARD.encode("PNG"));
+    assert_eq!(
+        sent["messages"][0],
+        json!({"role": "user", "content": [
+            {"type": "text", "text": "Who?"},
+            {"type": "text", "text": "Picture: ada.png"},
+            {"type": "image_url", "image_url": {"url": url}},
+        ]})
+    );
+}
+
+#[tokio::test]
+async fn knows_which_models_can_see() {
+    let server = MockServer::start().await;
+    let models = json!({"data": [
+        {"id": "a/seer", "architecture": {"input_modalities": ["text", "image"]}},
+        {"id": "a/reader", "architecture": {"input_modalities": ["text"]}},
+        {"id": "a/odd"},
+    ]});
+    Mock::given(method("GET"))
+        .and(path("/models"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(models))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let client = client(&server);
+    assert!(client.sees_pictures("a/seer").await && client.sees_pictures("a/seer:nitro").await);
+    assert!(!client.sees_pictures("a/reader").await);
+    // The provider will tell.
+    assert!(client.sees_pictures("a/odd").await && client.sees_pictures("a/new").await);
+}
+
+#[tokio::test]
+async fn a_model_can_see_as_long_as_nobody_says_otherwise() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET")).respond_with(ResponseTemplate::new(500)).mount(&server).await;
+    assert!(client(&server).sees_pictures("a/reader").await);
 }

@@ -62,7 +62,7 @@ macro_rules! id {
     )+};
 }
 
-id!(BookId, ChapterId, ContextId, ImageId, CheckpointId, RemarkId);
+id!(BookId, ChapterId, ContextId, ImageId, CheckpointId, RemarkId, DocumentId);
 
 #[cfg(test)]
 mod tests {

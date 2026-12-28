@@ -2,7 +2,7 @@
 .SYNOPSIS
     The parts of a release that are neither building nor uploading. See docs/RELEASING.md.
 .DESCRIPTION
-    Check     verifies that the tag, Cargo.toml and CHANGELOG.md agree.
+    Check     verifies that the tag, Cargo.toml and both changelogs agree.
     Manifest  writes dist/notes.md and dist/latest.json, which the application reads to
               find updates. Needs the signed installer in dist/.
 #>
@@ -21,10 +21,16 @@ $cargo = [IO.File]::ReadAllText("$root/Cargo.toml", $utf8)
 $declared = [regex]::Match($cargo, '(?m)^version = "([^"]+)"').Groups[1].Value
 if ($declared -ne $version) { throw "The tag says $version, Cargo.toml says $declared." }
 
-$changelog = [IO.File]::ReadAllText("$root/CHANGELOG.md", $utf8)
-$section = [regex]::Match($changelog, "(?ms)^## $([regex]::Escape($version))\b[^\n]*\n(.*?)(?=^## |\z)")
-$notes = $section.Groups[1].Value.Trim()
-if (-not $notes) { throw "CHANGELOG.md has no notes for $version." }
+function Get-Notes([string]$File) {
+    $changelog = [IO.File]::ReadAllText("$root/$File", $utf8)
+    $section = [regex]::Match($changelog, "(?ms)^## $([regex]::Escape($version))\b[^\n]*\n(.*?)(?=^## |\z)")
+    $found = $section.Groups[1].Value.Trim()
+    if (-not $found) { throw "$File has no notes for $version." }
+    $found
+}
+$notes = Get-Notes "CHANGELOG.md"
+# Shown inside the application to those who use it in French.
+$null = Get-Notes "CHANGELOG.fr.md"
 
 if ($Step -eq "Check") {
     Write-Output "Version $version is ready to build."

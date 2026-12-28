@@ -6,6 +6,7 @@ use bookmark_core::{
         ChatRequest, Completion, FinishReason, ImageModel, Message, StreamEvent, StreamSink,
         TextModel, WebSearch,
     },
+    attachment::Attachment,
     book::Book,
     conversation::{ActionRecord, ConversationEntry, Interruption, Subject},
     id::{BookId, ChapterId},
@@ -23,7 +24,7 @@ use crate::{
     crossroads,
     draft::Drafts,
     events::{AgentEvent, Change},
-    insist,
+    files, insist,
     prompt::{self, Material},
     review::{REVIEW_SKILL, Review},
     skills::SkillRegistry,
@@ -50,6 +51,9 @@ pub struct RunRequest {
     /// Skill the author chose for this request. With [`START_BOOK`], the run goes on until
     /// the book has a title, characters, a text and a cover.
     pub skill: Option<String>,
+    /// What the author gives to read or to look at.
+    #[serde(default)]
+    pub files: Vec<Attachment>,
 }
 
 pub type Emit<'a> = &'a (dyn Fn(AgentEvent) + Send + Sync);
@@ -134,6 +138,7 @@ impl Agent {
             book,
             expenses: self.expenses.as_ref(),
             ledger: Ledger::default(),
+            files: Vec::new(),
         }
     }
 
@@ -148,12 +153,13 @@ impl Agent {
         cancel: &CancellationToken,
         emit: Emit<'_>,
     ) {
-        let context = self.context(&request.book, settings, skills);
+        let mut context = self.context(&request.book, settings, skills);
         if request.skill.as_deref() == Some(AUTO_SKILL) {
             let end = self.write_ahead(&context, cancel, emit).await.unwrap_or_else(End::Failed);
             emit(end.event(context.ledger.cost()));
             return;
         }
+        context.files = self.files(&request);
         let mut transcript = Transcript::default();
         let end = if request.skill.as_deref() == Some(REVIEW_SKILL) {
             self.reread(&request, &context, cancel, emit, &mut transcript).await
@@ -175,11 +181,19 @@ impl Agent {
             selection: request.selection.clone(),
             surroundings: request.surroundings.clone(),
             skill: request.skill.clone(),
+            files: request.files.clone(),
         });
         if let Err(error) = self.library.record_turn(&request.book, vec![asked, reply]) {
             tracing::error!(%error, "the conversation could not be saved");
         }
         emit(end.event(cost));
+    }
+
+    /// Every file of the conversation, the latest first.
+    fn files(&self, request: &RunRequest) -> Vec<Attachment> {
+        let before = self.library.conversation(&request.book).unwrap_or_default();
+        let before = before.iter().rev().flat_map(ConversationEntry::files);
+        request.files.iter().chain(before).cloned().collect()
     }
 
     /// The author wants a second reader for the chapter on screen, and nothing else.
@@ -196,8 +210,10 @@ impl Agent {
         };
         let chapter = request.chapter.as_ref().filter(written);
         let chapter = chapter.ok_or_else(|| Error::Invalid("there is no text to read".into()))?;
-        let wish = request.prompt.trim();
-        Ok(match self.review(chapter, wish, context, cancel, emit, transcript).await? {
+        // This reader only looks at the text, whatever the pictures.
+        let given = files::show(&self.library, &request.book, &request.files, false)?;
+        let wish = format!("{}\n\n{}", request.prompt.trim(), given.text);
+        Ok(match self.review(chapter, wish.trim(), context, cancel, emit, transcript).await? {
             Review::Done => End::Finished { step_limit_reached: false },
             Review::Cancelled => End::Cancelled,
         })
@@ -211,7 +227,15 @@ impl Agent {
         emit: Emit<'_>,
         transcript: &mut Transcript,
     ) -> Result<End> {
-        let mut messages = self.opening(request, context)?;
+        let mut sees = true;
+        if request.files.iter().any(|file| file.picture().is_some()) {
+            sees = tokio::select! {
+                biased;
+                () = cancel.cancelled() => return Ok(End::Cancelled),
+                sees = self.text.sees_pictures(&context.settings.text_model) => sees,
+            };
+        }
+        let mut messages = self.opening(request, context, sees)?;
         let mut beginning = match request.skill.as_deref() {
             Some(START_BOOK) => Some(Beginning::of(&context.load_book()?)),
             _ => None,
@@ -230,7 +254,7 @@ impl Agent {
                 tools: self
                     .tools
                     .iter()
-                    .filter(|tool| tool.is_available(context.settings))
+                    .filter(|tool| tool.is_available(context))
                     .map(|tool| tool.spec())
                     .collect(),
                 temperature: context.settings.temperature,
@@ -417,7 +441,12 @@ impl Agent {
             && crossroads::is_reached(&context.load_book()?, skill, &transcript.actions))
     }
 
-    fn opening(&self, request: &RunRequest, context: &ToolContext<'_>) -> Result<Vec<Message>> {
+    fn opening(
+        &self,
+        request: &RunRequest,
+        context: &ToolContext<'_>,
+        sees: bool,
+    ) -> Result<Vec<Message>> {
         let book = context.load_book()?;
         let entries = self.library.context(&request.book)?;
         let conversation = self.library.conversation(&request.book)?;
@@ -434,9 +463,11 @@ impl Agent {
             book: &book,
             context: &entries,
             conversation: &conversation,
+            given: files::show(&self.library, &request.book, &request.files, sees)?,
+            has_files: !context.files.is_empty(),
             open_chapter: open.as_ref().map(|(number, text)| (*number, text.as_str())),
         };
-        Ok(prompt::opening(request, &material, context.settings, context.skills))
+        Ok(prompt::opening(request, material, context.settings, context.skills))
     }
 
     /// One model call of a run with tools.
@@ -518,7 +549,7 @@ impl Agent {
         let tool = self
             .tools
             .iter()
-            .find(|tool| tool.spec().name == name && tool.is_available(context.settings))
+            .find(|tool| tool.spec().name == name && tool.is_available(context))
             .ok_or_else(|| Error::Invalid(format!("there is no tool named {name}")))?;
         tool.run(context, arguments?).await
     }

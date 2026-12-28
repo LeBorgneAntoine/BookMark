@@ -6,7 +6,7 @@ use bookmark_core::{book::BookSummary, id::BookId};
 use bookmark_ui::{
     ActiveTokens as _, IconName,
     book::{ShelfBook, ShelfPlace},
-    empty_state, icon_button,
+    empty_state, icon_button, landmark,
 };
 use gpui::{
     AppContext as _, Context, Entity, FocusHandle, Focusable, FontWeight, InteractiveElement as _,
@@ -108,6 +108,11 @@ impl LibraryView {
         .detach();
     }
 
+    /// The book used last.
+    pub fn latest(&self) -> Option<&BookId> {
+        self.books.first().map(|book| &book.id)
+    }
+
     pub fn summary(&self, id: &BookId) -> Option<&BookSummary> {
         self.books.iter().find(|book| book.id == *id)
     }
@@ -131,7 +136,10 @@ impl LibraryView {
         self.form = Some(cx.subscribe_in(&form, window, |_, _, created: &Created, window, cx| {
             let book = created.book.clone();
             let to = match &created.idea {
-                Some(idea) => Destination::NewBook { book, idea: idea.clone() },
+                Some(idea) => {
+                    let files = created.files.clone();
+                    Destination::NewBook { book, idea: idea.clone(), files }
+                }
                 None => Destination::Book(book),
             };
             navigate(to, window, cx);
@@ -359,7 +367,7 @@ impl Render for LibraryView {
                     )
                     .max_w(px(420.0)),
                 )
-                .child(new_book("first-book"));
+                .child(landmark("new-book", new_book("first-book")));
         }
         let nothing = books.is_empty();
         root.child(
@@ -387,7 +395,7 @@ impl Render for LibraryView {
                                 ),
                             )
                         })
-                        .child(new_book("new-book")),
+                        .child(landmark("new-book", new_book("new-book"))),
                 ),
         )
         .child(

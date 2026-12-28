@@ -4,7 +4,6 @@ use async_trait::async_trait;
 use bookmark_core::{
     Error, Result,
     ai::{SearchRequest, ToolSpec},
-    settings::AiSettings,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -46,8 +45,8 @@ impl Tool for SearchWeb {
         }
     }
 
-    fn is_available(&self, settings: &AiSettings) -> bool {
-        settings.web_search
+    fn is_available(&self, context: &ToolContext<'_>) -> bool {
+        context.settings.web_search
     }
 
     async fn run(&self, context: &ToolContext<'_>, args: Value) -> Result<ToolOutput> {

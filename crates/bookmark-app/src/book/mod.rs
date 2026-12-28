@@ -31,6 +31,7 @@ use bookmark_agent::{
 };
 use bookmark_core::{
     Error, Library, Result,
+    attachment::Attachment,
     book::{Book, BookSummary, ChapterMeta},
     context::ContextEntry,
     conversation::ConversationEntry,
@@ -38,7 +39,9 @@ use bookmark_core::{
     review::Correction,
     settings::{AiSettings, Reader},
 };
-use bookmark_ui::{ActiveTokens as _, IconName, SidePanel, TopBar, icon_button, toggle_button};
+use bookmark_ui::{
+    ActiveTokens as _, IconName, SidePanel, TopBar, icon_button, landmark, toggle_button,
+};
 use gpui::{
     AppContext as _, Context, Entity, FocusHandle, Focusable, InteractiveElement as _, IntoElement,
     ParentElement as _, PathPromptOptions, Pixels, Render, SharedString, Size, Styled as _,
@@ -64,6 +67,7 @@ use self::{
 };
 use crate::{
     dialogs::{inform, open_form, report},
+    files::{Files, takes_files},
     preferences::{Preferences, book_style, full_style, scroll_style, settings},
     services::{RunGuard, services},
     session::{self, Place},
@@ -175,6 +179,8 @@ pub struct BookView {
     stalled: Option<Outcome>,
     /// Whether the author has just asked for more, however much there is left to read.
     eager: bool,
+    /// Whether the prompt is to be sent once the next pages have stopped being written.
+    sends: bool,
     /// What to go back to once the next pages have stopped being written.
     undoing: Option<CheckpointId>,
 
@@ -194,6 +200,8 @@ pub struct BookView {
     manuscript: Option<Entity<ManuscriptEditor>>,
 
     prompt: Entity<TextareaState>,
+    /// What goes with the next request.
+    files: Entity<Files>,
     /// What the empty prompt says now.
     placeholder: SharedString,
     /// Skill chosen by the author, or `None` to let the agent decide.
@@ -225,8 +233,10 @@ impl BookView {
                 .submit_on_enter(true)
                 .placeholder(tr!("prompt.placeholder"))
         });
+        let files = cx.new(Files::new);
         let subscriptions =
             vec![
+                cx.observe(&files, |_, _, cx| cx.notify()),
                 cx.subscribe_in(&stage, window, Self::on_stage),
                 cx.observe(&portraits, |_, _, cx| cx.notify()),
                 cx.subscribe(&portraits, |this, _, _: &portraits::Changed, cx| this.reload(cx)),
@@ -274,7 +284,9 @@ impl BookView {
             stalled: None,
             undoing: None,
             eager: false,
+            sends: false,
             prompt,
+            files,
             placeholder: SharedString::default(),
             skill: None,
             run: None,
@@ -630,7 +642,7 @@ impl BookView {
             PassageAction::Shorten => (tr!("prompt.shorten"), "revise-passage"),
             PassageAction::Illustrate => (tr!("prompt.illustrate"), "illustrate"),
         };
-        self.start(prompt.into(), Some(skill.into()), window, cx);
+        self.start(prompt.into(), Vec::new(), Some(skill.into()), window, cx);
     }
 
     /// Does what the author chose on the closing page.
@@ -643,7 +655,7 @@ impl BookView {
             self.set_finished(choice == Choice::Finish, window, cx);
             return;
         };
-        if self.start(prompt.into(), Some(skill.into()), window, cx) {
+        if self.start(prompt.into(), Vec::new(), Some(skill.into()), window, cx) {
             if let Some(run) = &mut self.run {
                 run.choice = Some(choice);
             }
@@ -668,33 +680,72 @@ impl BookView {
 
     fn send(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let text = self.prompt.read(cx).value().trim().to_owned();
-        if text.is_empty() || self.is_answering() {
+        let files = self.files.read(cx);
+        let (has_files, reads) = (!files.is_empty(), files.is_reading());
+        if (text.is_empty() && !has_files) || reads || self.is_answering() {
             return;
         }
         // A story that goes on by itself is told what should happen, not what to do.
-        let is_wish =
-            self.book.auto.on && self.skill.is_none() && self.stage.read(cx).selection().is_none();
+        let is_wish = self.book.auto.on
+            && !has_files
+            && self.skill.is_none()
+            && self.stage.read(cx).selection().is_none();
+        if !is_wish && self.is_writing_ahead() {
+            self.sends = true;
+            self.stop(cx);
+            return;
+        }
         let accepted = if is_wish {
             self.wish(&text, window, cx)
         } else {
-            self.start(text, self.skill.clone(), window, cx)
+            let kept = self.files.read(cx).keep(&services(cx).library, &self.book.id);
+            let files = match kept {
+                Ok(files) => files,
+                Err(error) => {
+                    report(&error, window, cx);
+                    return;
+                }
+            };
+            let text = if text.is_empty() { tr!("prompt.files").into() } else { text };
+            self.start(text, files, self.skill.clone(), window, cx)
         };
         if accepted {
             self.skill = None;
             self.prompt.update(cx, |prompt, cx| prompt.set_value("", window, cx));
+            self.files.update(cx, |files, cx| files.clear(cx));
         }
+    }
+
+    /// Sends what was waiting for the next pages to stop being written.
+    fn send_when_free(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.sends || self.run.is_some() {
+            return;
+        }
+        if services(cx).is_busy(&self.book.id) {
+            // It is putting its things away.
+            window.request_animation_frame();
+            return;
+        }
+        self.sends = false;
+        cx.defer_in(window, |this, window, cx| this.send(window, cx));
     }
 
     /// Has the AI complete a book that was just created: title, characters, first pages
     /// and cover. Can be asked again as long as nothing is written.
-    pub fn begin(&mut self, idea: &str, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn begin(
+        &mut self,
+        idea: &str,
+        files: Vec<Attachment>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let mut prompt = String::from(tr!("prompt.begin"));
         if !idea.is_empty() {
             prompt.push_str("\n\n");
             prompt.push_str(idea);
         }
         self.portraits.update(cx, |portraits, _| portraits.begin());
-        self.start(prompt, Some(START_BOOK.into()), window, cx);
+        self.start(prompt, files, Some(START_BOOK.into()), window, cx);
     }
 
     /// Whether not a word of the book is written.
@@ -705,6 +756,7 @@ impl BookView {
     fn start(
         &mut self,
         prompt: String,
+        files: Vec<Attachment>,
         skill: Option<String>,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -719,6 +771,7 @@ impl BookView {
             surroundings: self.stage.read(cx).surroundings(),
             selection: self.stage.read(cx).selected_text().map(str::to_owned),
             skill,
+            files,
         };
         self.ask(request, window, cx)
     }
@@ -758,14 +811,14 @@ impl BookView {
         cx: &mut Context<Self>,
     ) {
         let services = services(cx);
-        let prompt = request.prompt.clone();
+        let progress = Progress::new(request.prompt.clone(), request.files.clone());
         let offers = ai.offer_directions;
         let rereads = (request.skill.as_deref() == Some(REVIEW_SKILL))
             .then(|| request.chapter.clone())
             .flatten();
         let task = writer::start(&services, guard, request, ai, cx, Self::on_agent);
         self.run = Some(Run {
-            progress: Progress::new(prompt),
+            progress,
             followed: None,
             wrote: false,
             choice: None,
@@ -812,6 +865,7 @@ impl BookView {
             selection: subject.selection,
             surroundings: subject.surroundings,
             skill: subject.skill,
+            files: subject.files,
         };
         if self.ask(request, window, cx)
             && let Some(run) = &mut self.run
@@ -834,6 +888,8 @@ impl BookView {
             prompt.set_value(asked.text.clone(), window, cx);
             prompt.focus(window, cx);
         });
+        let book = self.book.id.clone();
+        self.files.update(cx, |files, cx| files.put_back(&book, asked.files(), cx));
         cx.notify();
     }
 
@@ -1092,7 +1148,7 @@ impl BookView {
                     .item(
                         item(tr!("cover.generate"), IconName::WandSparkles, |this, window, cx| {
                             let prompt = tr!("prompt.cover").into();
-                            this.start(prompt, Some("illustrate".into()), window, cx);
+                            this.start(prompt, Vec::new(), Some("illustrate".into()), window, cx);
                         })
                         .disabled(running),
                     )
@@ -1105,18 +1161,22 @@ impl BookView {
                             .disabled(running || !has_picture),
                     )
             });
-        bar.left(
+        bar.left(landmark(
+            "back",
             icon_button("back", IconName::Library, tr!("shell.library"))
                 .on_click(|_, window, cx| navigate(Destination::Library, window, cx)),
-        )
-        .left(toggle_button(
-            icon_button("contents", IconName::PanelLeft, tr!("contents.title")).on_click(
-                cx.listener(|this, _, _, cx| {
-                    this.contents_open = !this.contents_open;
-                    cx.notify();
-                }),
+        ))
+        .left(landmark(
+            "contents",
+            toggle_button(
+                icon_button("contents", IconName::PanelLeft, tr!("contents.title")).on_click(
+                    cx.listener(|this, _, _, cx| {
+                        this.contents_open = !this.contents_open;
+                        cx.notify();
+                    }),
+                ),
+                self.contents_open,
             ),
-            self.contents_open,
         ))
         .when(reader != Reader::Book && self.manuscript.is_none(), |bar| {
             let size = |id, icon, label, larger| {
@@ -1125,27 +1185,36 @@ impl BookView {
             bar.right(size("smaller", IconName::AArrowDown, tr!("book.smaller"), false))
                 .right(size("larger", IconName::AArrowUp, tr!("book.larger"), true))
         })
-        .right(toggle_button(
-            icon_button("scroll", IconName::GalleryVertical, tr!("book.scroll")).on_click(
-                cx.listener(|this, _, window, cx| {
-                    this.read_as(Reader::Scroll, window, cx);
-                }),
+        .right(landmark(
+            "scroll",
+            toggle_button(
+                icon_button("scroll", IconName::GalleryVertical, tr!("book.scroll")).on_click(
+                    cx.listener(|this, _, window, cx| {
+                        this.read_as(Reader::Scroll, window, cx);
+                    }),
+                ),
+                reader == Reader::Scroll,
             ),
-            reader == Reader::Scroll,
         ))
-        .right(toggle_button(
-            icon_button("full", IconName::Fullscreen, tr!("book.full")).on_click(cx.listener(
-                |this, _, window, cx| {
-                    this.read_as(Reader::Full, window, cx);
-                },
-            )),
-            reader == Reader::Full,
+        .right(landmark(
+            "full",
+            toggle_button(
+                icon_button("full", IconName::Fullscreen, tr!("book.full")).on_click(cx.listener(
+                    |this, _, window, cx| {
+                        this.read_as(Reader::Full, window, cx);
+                    },
+                )),
+                reader == Reader::Full,
+            ),
         ))
-        .right(toggle_button(
-            icon_button("edit", IconName::SquarePen, tr!("book.edit"))
-                .disabled(self.is_answering())
-                .on_click(cx.listener(|this, _, window, cx| this.toggle_editing(window, cx))),
-            !self.is_answering() && self.is_editing(cx),
+        .right(landmark(
+            "edit",
+            toggle_button(
+                icon_button("edit", IconName::SquarePen, tr!("book.edit"))
+                    .disabled(self.is_answering())
+                    .on_click(cx.listener(|this, _, window, cx| this.toggle_editing(window, cx))),
+                !self.is_answering() && self.is_editing(cx),
+            ),
         ))
         .right(toggle_button(
             icon_button("manuscript", IconName::Scroll, tr!("book.manuscript"))
@@ -1154,21 +1223,30 @@ impl BookView {
             self.manuscript.is_some(),
         ))
         .right(menu)
-        .right(toggle_button(
-            icon_button("remarks", IconName::Glasses, tr!("remarks.title"))
-                .when(remarks > 0, |this| this.label(remarks.to_string()))
-                .on_click(cx.listener(|this, _, _, cx| this.toggle_panel(Panel::Remarks, cx))),
-            self.panel == Some(Panel::Remarks),
+        .right(landmark(
+            "remarks",
+            toggle_button(
+                icon_button("remarks", IconName::Glasses, tr!("remarks.title"))
+                    .when(remarks > 0, |this| this.label(remarks.to_string()))
+                    .on_click(cx.listener(|this, _, _, cx| this.toggle_panel(Panel::Remarks, cx))),
+                self.panel == Some(Panel::Remarks),
+            ),
         ))
-        .right(toggle_button(
-            icon_button("cast", IconName::Users, tr!("cast.title"))
-                .on_click(cx.listener(|this, _, _, cx| this.toggle_panel(Panel::Cast, cx))),
-            self.panel == Some(Panel::Cast),
+        .right(landmark(
+            "cast",
+            toggle_button(
+                icon_button("cast", IconName::Users, tr!("cast.title"))
+                    .on_click(cx.listener(|this, _, _, cx| this.toggle_panel(Panel::Cast, cx))),
+                self.panel == Some(Panel::Cast),
+            ),
         ))
-        .right(toggle_button(
-            icon_button("context", IconName::PanelRight, tr!("context.title"))
-                .on_click(cx.listener(|this, _, _, cx| this.toggle_panel(Panel::Memory, cx))),
-            self.panel == Some(Panel::Memory),
+        .right(landmark(
+            "context",
+            toggle_button(
+                icon_button("context", IconName::PanelRight, tr!("context.title"))
+                    .on_click(cx.listener(|this, _, _, cx| this.toggle_panel(Panel::Memory, cx))),
+                self.panel == Some(Panel::Memory),
+            ),
         ))
     }
 
@@ -1198,6 +1276,7 @@ impl Focusable for BookView {
 impl Render for BookView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.follow_room(window, cx);
+        self.send_when_free(window, cx);
         let t = cx.tokens();
         let contents = self.render_contents(window, cx).into_any_element();
         let context = self.render_context(window, cx).into_any_element();
@@ -1233,7 +1312,12 @@ impl Render for BookView {
         // them. They leave room for the panels, or these would hide the text.
         let seen = self.prompt_seen();
         let prompt = (seen > 0.0).then(|| self.render_prompt(window, cx));
-        view.when(whole, |this| this.on_mouse_move(cx.listener(Self::point_at_edges)))
+        let prompt_text = self.prompt.clone();
+        let dropped = move |window: &mut Window, cx: &mut gpui::App| {
+            prompt_text.update(cx, |prompt, cx| prompt.focus(window, cx));
+        };
+        let view = view
+            .when(whole, |this| this.on_mouse_move(cx.listener(Self::point_at_edges)))
             .child(contents)
             .child(
                 v_flex()
@@ -1251,6 +1335,7 @@ impl Render for BookView {
                             .child(prompt)
                     })),
             )
-            .children(panels)
+            .children(panels);
+        takes_files(view, &self.files, dropped, cx)
     }
 }

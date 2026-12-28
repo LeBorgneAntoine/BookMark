@@ -12,6 +12,7 @@ use serde_json::Value;
 use crate::client::{OpenRouter, json, send};
 
 const PRICE_TIMEOUT: Duration = Duration::from_secs(8);
+const SIGHT_TIMEOUT: Duration = Duration::from_secs(15);
 const PRICES_AT_ONCE: usize = 8;
 
 #[derive(Deserialize)]
@@ -28,6 +29,17 @@ struct TextModelEntry {
     context_length: Option<f64>,
     #[serde(default)]
     pricing: Pricing,
+}
+
+#[derive(Deserialize)]
+struct Sight {
+    id: String,
+    architecture: Option<Architecture>,
+}
+
+#[derive(Deserialize)]
+struct Architecture {
+    input_modalities: Option<Vec<String>>,
 }
 
 #[derive(Default, Deserialize)]
@@ -143,6 +155,28 @@ impl OpenRouter {
                 description: model.description,
             })
             .collect())
+    }
+
+    /// Whether a model can look at pictures, or `None` when OpenRouter does not say.
+    pub(crate) async fn sight(&self, model: &str) -> Option<bool> {
+        let read = async || {
+            let request = self.get("/models").timeout(SIGHT_TIMEOUT);
+            let list: List<Sight> = json(send(request).await?).await?;
+            let known = list.data.into_iter().filter_map(|model| {
+                let inputs = model.architecture?.input_modalities?;
+                Some((model.id, inputs.iter().any(|input| input == "image")))
+            });
+            Ok::<_, bookmark_core::Error>(known.collect::<HashMap<_, _>>())
+        };
+        let known = self
+            .sight
+            .get_or_try_init(read)
+            .await
+            .inspect_err(|error| tracing::warn!(%error, "what models can see is not known"))
+            .ok()?;
+        // `model:nitro` is the same model, served faster.
+        let plain = model.split(':').next().unwrap_or(model);
+        known.get(model).or_else(|| known.get(plain)).copied()
     }
 
     pub async fn image_models(&self) -> Result<Vec<ModelInfo>> {

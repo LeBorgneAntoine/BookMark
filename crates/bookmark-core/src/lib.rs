@@ -4,6 +4,7 @@
 //! the operating system sits behind a trait in [`ports`] or [`ai`].
 
 pub mod ai;
+pub mod attachment;
 pub mod auto;
 pub mod book;
 pub mod cast;

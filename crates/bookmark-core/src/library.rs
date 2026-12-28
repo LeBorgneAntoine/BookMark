@@ -4,6 +4,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use crate::{
     Error, Result,
+    attachment::{Attachment, Content, Given},
     auto::{AutoStory, ENDING_PARTS, WrittenPart},
     book::{
         Book, BookDetails, BookSummary, COVER_PALETTES, Chapter, ChapterMeta, Direction, ImageMeta,
@@ -12,7 +13,7 @@ use crate::{
     cast::Cast,
     context::{ContextData, ContextEntry},
     conversation::{ConversationEntry, Role},
-    id::{BookId, ChapterId, CheckpointId, ContextId, ImageId, RemarkId},
+    id::{BookId, ChapterId, CheckpointId, ContextId, DocumentId, ImageId, RemarkId},
     image::ImageFormat,
     passage,
     ports::BookStore,
@@ -410,6 +411,32 @@ impl Library {
         Ok(meta)
     }
 
+    /// Keeps a file the author gives with a request.
+    pub fn keep_file(&self, book: &BookId, name: &str, given: &Given) -> Result<Attachment> {
+        let content = match given {
+            Given::Picture(bytes) => Content::Picture(self.add_image(book, bytes, "", "")?.id),
+            Given::Document(text) => {
+                let id = DocumentId::new();
+                let _guard = self.guard();
+                self.store.save_document(book, &id, text)?;
+                Content::Document(id)
+            }
+        };
+        Ok(Attachment { name: name.into(), content })
+    }
+
+    pub fn document(&self, book: &BookId, document: &DocumentId) -> Result<String> {
+        self.store.load_document(book, document)
+    }
+
+    /// Forgets the documents no request speaks of any more. Pictures stay: the book may
+    /// show them.
+    fn forget_documents(&self, book: &BookId, conversation: &[ConversationEntry]) -> Result<()> {
+        let files = conversation.iter().flat_map(ConversationEntry::files);
+        let kept: Vec<_> = files.filter_map(Attachment::document).cloned().collect();
+        self.store.keep_documents(book, &kept)
+    }
+
     pub fn image(&self, book: &BookId, image: &ImageId) -> Result<(ImageMeta, Vec<u8>)> {
         let meta = self.store.load(book)?.image(image)?.clone();
         let format = ImageFormat::from_media_type(&meta.media_type)?;
@@ -448,7 +475,11 @@ impl Library {
         entries.extend(turn);
         let excess = entries.len().saturating_sub(MAX_CONVERSATION_ENTRIES);
         entries.drain(..excess);
-        self.store.save_conversation(book, &entries)
+        self.store.save_conversation(book, &entries)?;
+        if excess > 0 {
+            self.forget_documents(book, &entries)?;
+        }
+        Ok(())
     }
 
     /// Forgets the last request and its answer, before the request is sent again.
@@ -462,7 +493,8 @@ impl Library {
 
     pub fn clear_conversation(&self, book: &BookId) -> Result<()> {
         let _guard = self.guard();
-        self.store.save_conversation(book, &[])
+        self.store.save_conversation(book, &[])?;
+        self.forget_documents(book, &[])
     }
 
     pub fn checkpoint(&self, book: &BookId) -> Result<CheckpointId> {

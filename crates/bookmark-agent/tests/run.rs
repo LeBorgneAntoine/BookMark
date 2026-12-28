@@ -7,7 +7,7 @@ use std::{
     collections::VecDeque,
     sync::{
         Arc, Mutex,
-        atomic::{AtomicUsize, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
     },
 };
 
@@ -24,6 +24,7 @@ use bookmark_core::{
         SearchAnswer, SearchRequest, Source, StreamEvent, StreamSink, TextModel, ToolCall, Usage,
         WebSearch,
     },
+    attachment::{Attachment, Given},
     book::{Book, BookDetails, Division},
     context::ContextKind,
     conversation::Interruption,
@@ -70,6 +71,7 @@ enum Turn {
 #[derive(Default)]
 struct Script {
     lookups: AtomicUsize,
+    blind: AtomicBool,
     turns: Mutex<VecDeque<Turn>>,
     requests: Mutex<Vec<ChatRequest>>,
 }
@@ -135,6 +137,11 @@ impl TextModel for Script {
         // Not known the first time.
         let asked = self.lookups.fetch_add(1, Ordering::Relaxed);
         Ok((asked > 0).then(|| paid(0.03)))
+    }
+
+    async fn sees_pictures(&self, model: &str) -> bool {
+        assert_eq!(model, AiSettings::default().text_model);
+        !self.blind.load(Ordering::Relaxed)
     }
 }
 
@@ -235,7 +242,12 @@ impl World {
             selection: None,
             surroundings: None,
             skill: None,
+            files: Vec::new(),
         }
+    }
+
+    fn give(&self, name: &str, given: Given) -> Attachment {
+        self.library.keep_file(&self.book.id, name, &given).unwrap()
     }
 
     async fn run(&self, request: RunRequest) -> Vec<AgentEvent> {
@@ -1082,4 +1094,100 @@ async fn the_cast_is_noted_without_the_secrets_of_the_story() {
     for message in requests.iter().flat_map(|request| &request.messages) {
         assert!(!format!("{message:?}").contains("murderer"));
     }
+}
+
+/// The last words of the author in a request, with the names of the pictures shown.
+fn shown(request: &ChatRequest) -> (String, Vec<String>) {
+    match request.messages.last() {
+        Some(Message::User(text)) => (text.clone(), Vec::new()),
+        Some(Message::UserWithPictures { text, pictures }) => {
+            (text.clone(), pictures.iter().map(|picture| picture.name.clone()).collect())
+        }
+        other => panic!("not the author: {other:?}"),
+    }
+}
+
+fn has_tool(request: &ChatRequest, name: &str) -> bool {
+    request.tools.iter().any(|tool| tool.name == name)
+}
+
+#[tokio::test]
+async fn files_come_with_the_request_and_can_be_found_again() {
+    let world = World::new(vec![
+        Turn::Say("A tide table and a face. Shall I use them?"),
+        Turn::Call(vec![("read_document", json!({"name": "tides", "part": "2"}))]),
+        Turn::Say("High water is at six. Shall I write it?"),
+    ]);
+    let tides = format!("Low at noon.\n\n{}\n\nHigh at six.", "Slack water. ".repeat(3000));
+    let files = vec![
+        world.give("tides.docx", Given::Document(tides)),
+        world.give("ada.png", Given::Picture(b"\x89PNG....".to_vec())),
+    ];
+    world.run(RunRequest { files: files.clone(), ..world.request() }).await;
+    world.run(RunRequest { prompt: "And at six?".into(), ..world.request() }).await;
+
+    let requests = world.script.requests.lock().unwrap();
+    let (text, pictures) = shown(&requests[0]);
+    assert!(text.starts_with("Can you do it?\n\nI give you these files"));
+    assert!(text.contains("Low at noon.") && !text.contains("High at six."));
+    assert_eq!(pictures, ["ada.png"]);
+    assert!(has_tool(&requests[0], "read_document") && has_tool(&requests[0], "use_picture"));
+
+    let earlier = "Can you do it?\n\n(I gave you files with this: tides.docx, ada.png.)";
+    assert!(requests[1].messages.contains(&Message::User(earlier.into())));
+    let Some(Message::ToolResult { content, .. }) = requests[2].messages.last() else { panic!() };
+    assert!(content.contains("part=\"2 of 2\"") && content.contains("High at six."));
+
+    let conversation = world.library.conversation(&world.book.id).unwrap();
+    assert_eq!(conversation[0].files(), files);
+    drop(requests);
+
+    // Once the conversation is forgotten, so is what was in the document.
+    world.library.clear_conversation(&world.book.id).unwrap();
+    assert!(world.library.document(&world.book.id, files[0].document().unwrap()).is_err());
+    assert!(world.library.image(&world.book.id, files[1].picture().unwrap()).is_ok());
+}
+
+#[tokio::test]
+async fn a_picture_of_the_author_is_printed_as_it_is_and_costs_nothing() {
+    let world = World::new(vec![
+        Turn::Call(vec![
+            ("use_picture", json!({"picture": "ada.png", "place": "cover"})),
+            (
+                "use_picture",
+                json!({"picture": "ada.png", "place": "chapter", "chapter": 1, "after_text": "One."}),
+            ),
+            ("use_picture", json!({"picture": "ada.png", "place": "chapter"})),
+        ]),
+        Turn::Say("It is there."),
+    ]);
+    world.chapter("First", "One.\n\nTwo.");
+    let ada = world.give("ada.png", Given::Picture(b"\x89PNG....".to_vec()));
+    let picture = ada.picture().unwrap().clone();
+    world.run(RunRequest { files: vec![ada], ..world.request() }).await;
+
+    let book = world.library.book(&world.book.id).unwrap();
+    assert_eq!(book.cover.image.as_ref(), Some(&picture));
+    let content = world.content(0);
+    let place = content.find(picture.as_str()).unwrap();
+    assert!(content.find("One.").unwrap() < place && place < content.find("Two.").unwrap());
+    assert!(world.painter.0.lock().unwrap().is_empty());
+    let answer = &world.library.conversation(&world.book.id).unwrap()[1];
+    let done: Vec<_> = answer.actions.iter().map(|action| action.ok).collect();
+    assert_eq!(done, [true, true, false], "a chapter has to be named");
+
+    world.library.restore(&world.book.id, answer.checkpoint.as_ref().unwrap()).unwrap();
+    assert_eq!(world.content(0), "One.\n\nTwo.");
+}
+
+#[tokio::test]
+async fn a_model_that_cannot_see_is_told_so() {
+    let world = World::new(vec![Turn::Say("What is on it?")]);
+    world.script.blind.store(true, Ordering::Relaxed);
+    let ada = world.give("ada.png", Given::Picture(b"\x89PNG....".to_vec()));
+    world.run(RunRequest { files: vec![ada], ..world.request() }).await;
+    let requests = world.script.requests.lock().unwrap();
+    let (text, pictures) = shown(&requests[0]);
+    assert!(pictures.is_empty() && text.contains("You cannot look at pictures"));
+    assert!(has_tool(&requests[0], "use_picture") && !has_tool(&requests[0], "read_document"));
 }

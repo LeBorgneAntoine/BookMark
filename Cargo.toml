@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/*"]
 
 [workspace.package]
-version = "0.3.0"
+version = "0.4.0"
 edition = "2024"
 rust-version = "1.95"
 repository = "https://github.com/LeBorgneAntoine/BookMark"
@@ -16,6 +16,7 @@ bookmark-openrouter = { path = "crates/bookmark-openrouter" }
 bookmark-agent = { path = "crates/bookmark-agent" }
 bookmark-typeset = { path = "crates/bookmark-typeset" }
 bookmark-ui = { path = "crates/bookmark-ui" }
+bookmark-import = { path = "crates/bookmark-import" }
 bookmark-update = { path = "crates/bookmark-update" }
 bookmark-export = { path = "crates/bookmark-export" }
 
@@ -28,7 +29,7 @@ gpui-kit-assets = "1.1"
 async-trait = "0.1"
 base64 = "0.22"
 futures-util = "0.3"
-image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif", "bmp"] }
 include_dir = "0.7"
 jiff = { version = "0.2", features = ["serde"] }
 rayon = "1.12"

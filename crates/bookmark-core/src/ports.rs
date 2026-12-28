@@ -5,7 +5,7 @@ use crate::{
     book::Book,
     context::ContextEntry,
     conversation::ConversationEntry,
-    id::{BookId, ChapterId, CheckpointId, ImageId},
+    id::{BookId, ChapterId, CheckpointId, DocumentId, ImageId},
     image::ImageFormat,
     settings::Settings,
     spending::Expense,
@@ -39,6 +39,12 @@ pub trait BookStore: Send + Sync {
         format: ImageFormat,
         bytes: &[u8],
     ) -> Result<()>;
+
+    /// The text of a document the author gave.
+    fn load_document(&self, book: &BookId, document: &DocumentId) -> Result<String>;
+    fn save_document(&self, book: &BookId, document: &DocumentId, text: &str) -> Result<()>;
+    /// Deletes every document but these.
+    fn keep_documents(&self, book: &BookId, documents: &[DocumentId]) -> Result<()>;
 
     /// Copies the manifest, chapters and context so they can be restored.
     fn create_checkpoint(&self, book: &BookId) -> Result<CheckpointId>;

@@ -6,6 +6,7 @@
 //!                     context.json       story bible
 //!                     conversation.json  exchange with the agents
 //!                     images/<id>.png    cover and illustrations
+//!                     files/<id>.txt     text of the documents the author gave
 //!                     history/<id>/      checkpoints
 //! <library>/.trash/                      deleted books
 //! ```
@@ -21,7 +22,7 @@ use bookmark_core::{
     book::{Book, SCHEMA_VERSION},
     context::ContextEntry,
     conversation::ConversationEntry,
-    id::{BookId, ChapterId, CheckpointId, ImageId},
+    id::{BookId, ChapterId, CheckpointId, DocumentId, ImageId},
     image::ImageFormat,
     ports::BookStore,
 };
@@ -32,6 +33,7 @@ const MANIFEST: &str = "book.json";
 const CONTEXT: &str = "context.json";
 const CONVERSATION: &str = "conversation.json";
 const CHAPTERS: &str = "chapters";
+const DOCUMENTS: &str = "files";
 const MAX_CHECKPOINTS: usize = 30;
 
 pub struct FileBookStore {
@@ -55,6 +57,10 @@ impl FileBookStore {
 
     fn image_path(&self, book: &BookId, image: &ImageId, format: ImageFormat) -> PathBuf {
         self.dir(book).join("images").join(format!("{image}.{}", format.extension()))
+    }
+
+    fn document_path(&self, book: &BookId, document: &DocumentId) -> PathBuf {
+        self.dir(book).join(DOCUMENTS).join(format!("{document}.txt"))
     }
 
     fn history_dir(&self, book: &BookId) -> PathBuf {
@@ -157,6 +163,28 @@ impl BookStore for FileBookStore {
         bytes: &[u8],
     ) -> Result<()> {
         atomic::write(&self.image_path(book, image, format), bytes)
+    }
+
+    fn load_document(&self, book: &BookId, document: &DocumentId) -> Result<String> {
+        let bytes = atomic::read(&self.document_path(book, document), "document")?;
+        Ok(String::from_utf8_lossy(&bytes).into_owned())
+    }
+
+    fn save_document(&self, book: &BookId, document: &DocumentId, text: &str) -> Result<()> {
+        atomic::write(&self.document_path(book, document), text.as_bytes())
+    }
+
+    fn keep_documents(&self, book: &BookId, documents: &[DocumentId]) -> Result<()> {
+        // Most books have none.
+        let Ok(files) = fs::read_dir(self.dir(book).join(DOCUMENTS)) else { return Ok(()) };
+        for path in files.filter_map(|file| Some(file.ok()?.path())) {
+            let id = path.file_stem().and_then(|name| name.to_str()?.parse::<DocumentId>().ok());
+            // Only what this store has written.
+            if id.is_some_and(|id| !documents.contains(&id)) {
+                fs::remove_file(path).map_err(Error::storage)?;
+            }
+        }
+        Ok(())
     }
 
     fn create_checkpoint(&self, book: &BookId) -> Result<CheckpointId> {

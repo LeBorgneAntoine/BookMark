@@ -3,6 +3,7 @@
 use bookmark_agent::{CONTINUE_STORY, OFFER_DIRECTIONS, REPORT_REMARKS, changes_book};
 use bookmark_core::{
     ai::Source,
+    attachment::Attachment,
     conversation::{ActionRecord, ConversationEntry, Interruption, Role},
     id::CheckpointId,
 };
@@ -29,6 +30,7 @@ use gpui_component::{
 use super::{BookView, Panel, remarks::count_label, writer::Progress};
 use crate::{
     dialogs::{confirm_removal, report},
+    files,
     i18n::{describe_code, dollars, number},
     services::services,
     settings::Page,
@@ -92,7 +94,13 @@ impl BookView {
         }
         if let Some(run) = self.run.as_ref().filter(|run| !run.ahead) {
             let progress = &run.progress;
-            messages.push(bubble("live-request", progress.prompt.clone(), None, cx));
+            messages.push(bubble(
+                "live-request",
+                progress.prompt.clone(),
+                &progress.files,
+                None,
+                cx,
+            ));
             messages.push(
                 v_flex()
                     .gap_2()
@@ -241,7 +249,9 @@ impl BookView {
                     .small()
                     .icon(Icon::new(IconName::WandSparkles))
                     .label(tr!("book.begin"))
-                    .on_click(cx.listener(|this, _, window, cx| this.begin("", window, cx))),
+                    .on_click(
+                        cx.listener(|this, _, window, cx| this.begin("", Vec::new(), window, cx)),
+                    ),
             )
         })
     }
@@ -314,7 +324,7 @@ impl BookView {
                 .on_click(cx.listener(move |this, _, window, cx| {
                     this.edit_request(&asked, window, cx);
                 }));
-            return bubble(("request", index), entry.text.clone(), Some(edit), cx);
+            return bubble(("request", index), entry.text.clone(), entry.files(), Some(edit), cx);
         }
         let t = cx.tokens();
         let undo = latest.then(|| self.undo(entry, cx)).flatten();
@@ -462,6 +472,7 @@ fn status(progress: &Progress, cx: &gpui::App) -> gpui::Div {
 fn bubble(
     id: impl Into<gpui::ElementId>,
     text: String,
+    files: &[Attachment],
     edit: Option<Button>,
     cx: &gpui::App,
 ) -> AnyElement {
@@ -482,13 +493,16 @@ fn bubble(
         .gap_1()
         .children(buttons)
         .child(
-            div()
+            v_flex()
                 .max_w(gpui::relative(0.82))
+                .gap(px(6.0))
+                .items_end()
                 .px_3()
                 .py_2()
                 .rounded(px(14.0))
                 .bg(cx.tokens().active)
-                .child(Label::new(text).id((id, "text")).selectable(true).line_height(rems(1.45))),
+                .child(Label::new(text).id((id, "text")).selectable(true).line_height(rems(1.45)))
+                .children(files::names(files, cx)),
         )
         .into_any_element()
 }

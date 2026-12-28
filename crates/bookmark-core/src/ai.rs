@@ -1,5 +1,7 @@
 //! Ports to AI providers, independent of any vendor.
 
+use std::sync::Arc;
+
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -10,8 +12,24 @@ use crate::Result;
 pub enum Message {
     System(String),
     User(String),
+    /// The author's words, with pictures to look at.
+    UserWithPictures {
+        text: String,
+        pictures: Vec<Picture>,
+    },
     Assistant(Completion),
-    ToolResult { call_id: String, content: String },
+    ToolResult {
+        call_id: String,
+        content: String,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Picture {
+    pub name: String,
+    pub media_type: &'static str,
+    /// Shared, since every step of a run sends the whole conversation again.
+    pub bytes: Arc<[u8]>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -97,6 +115,12 @@ pub trait TextModel: Send + Sync {
 
     /// What an interrupted completion was billed, or `None` while it is not known.
     async fn spent(&self, id: &str) -> Result<Option<Usage>>;
+
+    /// Whether a model can look at pictures. When in doubt, it can: the provider says so
+    /// clearly when it is not true.
+    async fn sees_pictures(&self, _model: &str) -> bool {
+        true
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

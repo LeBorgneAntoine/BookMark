@@ -72,7 +72,7 @@ impl BookView {
         // The author who asks for more sees it begin, even if they are still on the first page.
         self.eager = !self.book.chapters.is_empty();
         if self.book.chapters.is_empty() && self.run.is_none() {
-            self.begin("", window, cx);
+            self.begin("", Vec::new(), window, cx);
         }
         self.reload(cx);
     }
@@ -125,9 +125,11 @@ impl BookView {
     pub(super) fn keep_ahead(&mut self, cx: &mut Context<Self>) {
         let waits = self.run.is_some()
             || self.stalled.is_some()
+            || self.sends
             || self.composing
             || self.reloading
             || self.away
+            || self.edges.guided
             || self.travelling
             || !self.opened
             || self.manuscript.is_some()
@@ -148,6 +150,7 @@ impl BookView {
             selection: None,
             surroundings: None,
             skill: Some(AUTO_SKILL.into()),
+            files: Vec::new(),
         };
         let ai = settings(cx).ai.clone();
         self.launch(guard, request, ai, cx);

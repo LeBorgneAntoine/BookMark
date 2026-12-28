@@ -1,7 +1,7 @@
 //! The prompt at the bottom of the book.
 
 use bookmark_agent::AUTO_SKILL;
-use bookmark_ui::{ActiveTokens as _, IconName, icon_button, toggle_button};
+use bookmark_ui::{ActiveTokens as _, IconName, icon_button, landmark, toggle_button};
 use gpui::{
     Context, InteractiveElement as _, IntoElement, ParentElement as _, SharedString, Styled as _,
     Window, div, prelude::FluentBuilder as _, px, rems,
@@ -17,6 +17,7 @@ use gpui_component::{
 
 use super::BookView;
 use crate::{
+    files::invitation,
     preferences::settings,
     settings::Page,
     shell::{Destination, navigate},
@@ -53,7 +54,11 @@ impl BookView {
             self.prompt.update(cx, |prompt, cx| prompt.set_placeholder(placeholder, window, cx));
         }
         let auto = self.auto_button(cx);
-        let ready = !self.prompt.read(cx).value().trim().is_empty();
+        let files = self.files.read(cx);
+        let has_files = !files.is_empty();
+        let ready = !files.is_reading()
+            && !self.sends
+            && (has_files || !self.prompt.read(cx).value().trim().is_empty());
         let focused = {
             use gpui::Focusable as _;
             self.prompt.focus_handle(cx).is_focused(window)
@@ -95,6 +100,12 @@ impl BookView {
                     |menu, name| menu.item(item(skill_name(name), Some(name.clone()))),
                 )
             });
+        let attach = icon_button("attach", IconName::Paperclip, tr!("files.attach"))
+            .small()
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.files.update(cx, |files, cx| files.choose(cx));
+            }));
+        let pasted = self.files.clone();
         let model = Button::new("model")
             .ghost()
             .small()
@@ -139,8 +150,10 @@ impl BookView {
                     .w_full()
                     .max_w(px(760.0))
                     .child(self.render_talk(window, cx))
-                    .child(
+                    .child(landmark(
+                        "prompt",
                         v_flex()
+                            .relative()
                             .w_full()
                             .rounded(px(18.0))
                             .bg(t.raised)
@@ -182,21 +195,38 @@ impl BookView {
                                         ),
                                 )
                             })
+                            .child(self.files.clone())
                             .child(
                                 div().id("prompt-text").w_full().child(
                                     Textarea::new(&self.prompt)
                                         .appearance(false)
                                         .bordered(false)
+                                        .on_paste(move |clipboard, _, cx| {
+                                            pasted.update(cx, |f, cx| f.paste(clipboard, cx))
+                                        })
                                         .aria_label(tr!("prompt.label")),
                                 ),
                             )
                             .child(
                                 h_flex()
                                     .justify_between()
-                                    .child(h_flex().gap_1().child(skill).child(model).child(auto))
-                                    .child(h_flex().gap_2().child(talk).child(action)),
-                            ),
-                    ),
+                                    .child(
+                                        h_flex()
+                                            .gap_1()
+                                            .child(landmark("files", attach))
+                                            .child(skill)
+                                            .child(model)
+                                            .child(landmark("auto", auto)),
+                                    )
+                                    .child(
+                                        h_flex()
+                                            .gap_2()
+                                            .child(landmark("talk", talk))
+                                            .child(action),
+                                    ),
+                            )
+                            .children(invitation(&self.files, cx)),
+                    )),
             ),
         )
     }

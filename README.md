@@ -33,6 +33,7 @@ BookMark tells you when a new version exists and installs it when you agree. Upd
 - **Story memory.** Characters, places, relationships, events, objects, rules of the world and notes. The AI reads it before it writes, and adds to it. It stays closed, behind a warning, so that it spoils nothing.
 - **Faces.** Every new character gets a portrait, unless you prefer not.
 - **Who is here.** A panel lists the characters of the pages you are reading and why they are there, without spoiling what follows.
+- **Your files.** Drop pictures, PDFs, Word documents or texts on the book, and the AI works from them. It can also print your pictures in the book or on its cover.
 - **Facts.** The AI looks things up on the web when the story leans on something real, and shows its sources.
 - **Skills.** Instructions that teach the AI how to begin a book, hold a reader, plant a twist, write dialogue, polish, illustrate and more. They are lessons with steps and examples, so that small, cheap models can follow them. Add your own as Markdown files: see [Writing skills](docs/SKILLS.md).
 - **Your look.** Three themes, accents, six typefaces, paper colours and texture, margins, text size, page-turn effects.

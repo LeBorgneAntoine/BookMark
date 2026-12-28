@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     ai::Source,
+    attachment::Attachment,
     id::{ChapterId, CheckpointId},
 };
 
@@ -52,6 +53,8 @@ pub struct Subject {
     pub selection: Option<String>,
     pub surroundings: Option<String>,
     pub skill: Option<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub files: Vec<Attachment>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -76,6 +79,11 @@ pub struct ActionRecord {
 }
 
 impl ConversationEntry {
+    /// The files the author gave with these words.
+    pub fn files(&self) -> &[Attachment] {
+        self.subject.as_ref().map_or(&[], |subject| &subject.files)
+    }
+
     /// Whether nothing came out of this turn that is still worth talking about.
     pub fn is_void(&self) -> bool {
         self.undone

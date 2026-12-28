@@ -215,7 +215,22 @@ prompt:
   follow: "Continue the story in this direction: “%{title}”. %{text}\n\nWrite the next chapter. If one is already planned without a text, use it, and change its title and summary when they no longer fit. Decide everything else yourself."
   end: "Write the ending of this story, in the next chapter: the one already planned if it has no text yet. Answer the question the book asked at its beginning, and decide yourself how. The book prints “The End” by itself."
   reread: "Reread this chapter as a second reader."
+  files: "Look at what I am giving you. Tell me in a few sentences what it is, then ask me what to do with it."
   auto: "Let the story go on by itself while I read."
+files:
+  title: Your files
+  attach: Give files to the AI
+  drop: Drop your files here
+  pasted: Pasted picture
+  remove: Take this file away
+  blind: "%{model} cannot see pictures. It will only know their names."
+  folder: "“%{name}” is a folder. Drop the files that are in it."
+  closed: "“%{name}” could not be opened."
+  too_many: "No more than %{count} files at once."
+  unknown: "“%{name}” cannot be read. BookMark reads pictures, PDF, Word, LibreOffice, e-books and text."
+  too_large: "“%{name}” is too large."
+  empty: "There is no text in “%{name}”. If its pages were scanned, give them as pictures."
+  damaged: "“%{name}” could not be read. It may be damaged or protected by a password."
 auto:
   title: Auto story
   hint: "The story keeps writing itself, about five pages ahead of you, and waits when you stop reading."
@@ -484,6 +499,37 @@ about:
   logs_hint: Useful to understand a problem. They contain neither your stories nor your key.
   project: Project
   source: Source code
+  discover: Discover
+  news_hint: What the last update brought.
+  read: Read
+  tour: Guided tour
+  tour_hint: Every button around a book, one by one. It opens the book you used last.
+  start: Start
+news:
+  title: What’s new
+  soon: Not published yet
+  ask: Would you like to see where it all is?
+  later: Not now
+  tour: Show me around
+tour:
+  next: Next
+  done: Done
+  end: End the tour
+  new_book: Everything begins here. Give one idea and the AI writes the first pages. Come back to this tour once you have a book, in Settings › Updates and about.
+  library: Back to your shelf, where your books are and where new ones begin.
+  contents: The chapters of the book. Click one to go to it.
+  scroll: Turns the book into one wide column with larger text. Click again to come back to the book, on the same line. Buttons to change the size of the text appear beside it.
+  full: Two pages from edge to edge, and nothing else. Move the pointer to the top for the buttons, to the bottom for the prompt. F11 opens it, Esc leaves it.
+  edit: Click to write in the book yourself, or to select a passage for the AI. Without it, the mouse only turns pages.
+  remarks: A second reader’s remarks on your chapters. Accept or refuse each one. It is off until you ask for it.
+  cast: Who is on the pages you are reading, with their portrait and why they are there. The writer reads each chapter once to explain it, only while this panel is open.
+  memory: What the AI remembers of your story. Your characters have their portrait here. Draw it again, remove it or add one. It may contain spoilers, so it asks before showing anything.
+  prompt_title: Your request
+  prompt: Say what should happen and the AI writes it into the book. Below, choose how it works and which model it uses.
+  files: Drop pictures, PDFs, Word documents or texts anywhere on the book, paste them, or choose them here. The AI reads them with your request. It can also print a picture in the book or on its cover.
+  auto: The story writes itself while you read, about five pages ahead. Click to switch it on, and again to stop it or bring it to its end.
+  talk: Everything you asked and what the AI did. Stop an answer, try again, undo or put back its changes. Point at a message to copy it, or to edit your request and send it again.
+  settings: Look and language, models and what you spend. In Updates and about, find this tour again at any time.
 tools:
   read_chapter: Reading a chapter
   create_chapter: Creating a chapter
@@ -501,6 +547,8 @@ tools:
   offer_directions: Looking for directions
   report_remarks: Rereading the chapter
   continue_story: Writing the next pages
+  read_document: Reading a document
+  use_picture: Placing your picture
 skills:
   start-book: Begin a book
   create-character: Create a character

@@ -1,7 +1,8 @@
 # Releasing
 
 1. Set the new version in `Cargo.toml` (`[workspace.package]`) and run `cargo check` so that `Cargo.lock` follows.
-2. Add a `## x.y.z` section to `CHANGELOG.md`. It becomes the release notes, which people also read inside the application.
+2. Add a `## x.y.z` section to `CHANGELOG.md`, and its translation to `CHANGELOG.fr.md`, entry by entry. The first becomes the release notes. After the update, the application shows either one in a popup. An entry that begins with a few words and a colon gets them as its title.
+   A new feature with a button also gets a stop in the guided tour, in `app/news/stops.rs`, with the version it comes in.
 3. Commit, then push the tag:
 
    ```powershell

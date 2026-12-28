@@ -238,7 +238,13 @@ impl BookView {
             stage.clear_selection(cx);
             stage.set_mark(None, cx);
         });
-        if self.start(tr!("prompt.reread").into(), Some(REVIEW_SKILL.into()), window, cx) {
+        if self.start(
+            tr!("prompt.reread").into(),
+            Vec::new(),
+            Some(REVIEW_SKILL.into()),
+            window,
+            cx,
+        ) {
             // Its remarks appear in the panel, not in the conversation.
             self.talk_open = false;
             (self.reread, self.correction) = (None, None);

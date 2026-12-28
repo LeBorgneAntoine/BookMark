@@ -22,6 +22,7 @@ BookMark is a Cargo workspace. Rules live in the middle, technology at the edges
 | `bookmark-openrouter` | `TextModel`, `ImageModel` and `WebSearch` over HTTP | Books, UI |
 | `bookmark-agent` | The loop between a model and its tools, the skills, the prompts | OpenRouter, files, UI |
 | `bookmark-typeset` | Markdown to paginated, hyphenated page images | Books, UI |
+| `bookmark-import` | The text of documents and pictures ready to be sent, from the bytes of a file | Files, AI, UI |
 | `bookmark-export` | A book as the bytes of an EPUB or a PDF. The one edge built on another, `bookmark-typeset` | Files, UI |
 | `bookmark-ui` | Colours, motion, controls, title bar, the 3D book. Reusable elsewhere | Books, AI |
 | `bookmark-update` | Finding, verifying and starting an update | Everything else |
@@ -89,6 +90,14 @@ What is on screen never waits for the press. When the style of the text changes,
 
 The full-screen reader is a third `Format`, `Sheet`: pages of any shape, here half the screen each. `preferences.rs` chooses their size so that the text keeps the one the author picked, in pixels. `book/stage/full.rs` paints them with the same turning sheets as the book. The closed book stays underneath both of these readers, for the way from and to the shelf, and `book/stage/veil.rs` lays the paper over it. `book/edges.rs` hides the title bar and the prompt behind the edges of the screen, and `shell.rs` alone decides whether the window fills it, so that it never does without a book open.
 
+### Files given to the AI
+
+`app/files.rs` takes files that are dropped, pasted or chosen, for the prompt and for the form of a new book. While files are held over the window, a sheet of glass covers everything, so they can be let go anywhere. `bookmark-import` decides what a file is from its bytes, never from its name, and turns it into one of two things: a picture, upright, reduced and without its metadata, or plain text. Adding a format means adding a reader there.
+
+When the request is sent, `Library::keep_file` gives the content to the book: a picture joins its images, a text goes to `files/`. The conversation only remembers names and identifiers (`Attachment`), which is enough to send a request again or to put it back in the prompt. A document is deleted once no request speaks of it any more.
+
+`agent/files.rs` writes what the model gets. Long documents come in parts, and `read_document` gives the next one, or a document from an earlier request, so that a long text is only paid for when it is needed. Pictures are sent once. A model that cannot see them, according to OpenRouter, is told so and gets their names. `use_picture` prints a picture as it is, at no cost.
+
 ### Portraits
 
 `Agent::draw_portrait` (`agent/portrait.rs`) is not part of a run: nobody waits for it, and a picture that fails is not a failure of the text. `book/portraits.rs` compares the characters of the story memory with those it knew when the book was opened, and has the new ones drawn once the writer has finished describing them. That covers those of the author and those of the AI alike. The portrait belongs to its entry (`ContextData::portrait`), but only `Library::set_portrait` changes it: neither an edit nor an undo loses a picture that was paid for.
@@ -102,6 +111,12 @@ In the application, `book/stage.rs` keeps the list of the sheets in the air: a q
 The books on the shelf keep their shape, so they are cut into upright columns instead (`shape.rs`, `paint.rs`). Columns begin and end on whole device pixels: one that straddles two is drawn over both, and shows as a line.
 
 Every page keeps the map from its glyphs to the Markdown source. Selecting text and editing in place rely on it. Both need the edit mode of `book/stage.rs`: without it the mouse only turns pages. Leaving a paragraph for another saves the first, which lays the pages out again, so the second is remembered (`book/editing.rs`) and opens once they are ready.
+
+### What is new
+
+The session keeps the version that ran last. When another one starts, `app/news/` shows the changelogs since then, which are compiled into the application, and offers a tour. A first installation is told nothing.
+
+The tour (`news/tour.rs`) is a list of stops (`news/stops.rs`). Each names a `landmark`, an element of the window that writes down where it was drawn, and the `Spotlight` of `bookmark-ui` covers everything else. It never presses anything. Meanwhile `BookView::set_guided` keeps the buttons in sight on the whole screen, and Auto story and “Who is here” wait, so a tour costs nothing.
 
 ## On disk
 
@@ -127,4 +142,5 @@ Files are written to a temporary file and then renamed, so a crash leaves the ol
 - **A built-in skill**: a folder in `agent/skills/`. See [Writing skills](SKILLS.md).
 - **Another AI provider**: implement `TextModel`, `ImageModel` or `WebSearch`, choose it in `services.rs`.
 - **A kind of story memory**: a variant of `ContextKind`, an icon and its labels.
+- **A stop of the guided tour**: a line in `app/news/stops.rs` with the version it came in, a `landmark` of the same name around the button, and its text in the locales under `tour`. A test looks for the landmark.
 - **A page-turn effect or a control**: `bookmark-ui`.

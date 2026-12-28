@@ -18,6 +18,7 @@ path = "src/main.rs"
 bookmark-agent.workspace = true
 bookmark-core.workspace = true
 bookmark-export.workspace = true
+bookmark-import.workspace = true
 bookmark-openrouter.workspace = true
 bookmark-storage.workspace = true
 bookmark-typeset.workspace = true
@@ -31,6 +32,7 @@ gpui_platform.workspace = true
 image.workspace = true
 jiff.workspace = true
 rust-i18n = "4"
+semver = "1"
 serde.workspace = true
 serde_json.workspace = true
 sys-locale = "0.3"
@@ -41,6 +43,7 @@ tracing-appender.workspace = true
 tracing-subscriber.workspace = true
 
 [dev-dependencies]
+gpui = { workspace = true, features = ["test-support"] }
 serde_yaml_ng.workspace = true
 tempfile.workspace = true
 

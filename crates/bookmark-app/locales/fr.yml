@@ -215,7 +215,22 @@ prompt:
   follow: "Continue l’histoire dans cette direction : « %{title} ». %{text}\n\nÉcris le chapitre suivant. S’il y en a déjà un de prévu sans texte, utilise-le, et change son titre et son résumé s’ils ne conviennent plus. Décide toi-même de tout le reste."
   end: "Écris la fin de cette histoire, dans le chapitre suivant : celui déjà prévu s’il n’a pas encore de texte. Réponds à la question que le livre posait au début, et décide toi-même comment. Le livre imprime « Fin » tout seul."
   reread: "Relis ce chapitre en second lecteur."
+  files: "Regarde ce que je te donne. Dis-moi en quelques phrases ce que c’est, puis demande-moi quoi en faire."
   auto: "Laisse l’histoire continuer toute seule pendant que je lis."
+files:
+  title: Vos fichiers
+  attach: Donner des fichiers à l’IA
+  drop: Déposez vos fichiers ici
+  pasted: Image collée
+  remove: Retirer ce fichier
+  blind: "%{model} ne voit pas les images. Il n’en connaîtra que le nom."
+  folder: "« %{name} » est un dossier. Déposez les fichiers qu’il contient."
+  closed: "« %{name} » n’a pas pu être ouvert."
+  too_many: "Pas plus de %{count} fichiers à la fois."
+  unknown: "« %{name} » ne peut pas être lu. BookMark lit les images, PDF, Word, LibreOffice, les livres numériques et les textes."
+  too_large: "« %{name} » est trop volumineux."
+  empty: "Il n’y a pas de texte dans « %{name} ». Si ses pages ont été numérisées, donnez-les en images."
+  damaged: "« %{name} » n’a pas pu être lu. Il est peut-être abîmé ou protégé par un mot de passe."
 auto:
   title: Histoire auto
   hint: "L’histoire s’écrit toute seule, environ cinq pages devant vous, et attend quand vous arrêtez de lire."
@@ -484,6 +499,37 @@ about:
   logs_hint: Utiles pour comprendre un problème. Ils ne contiennent ni vos histoires ni votre clé.
   project: Projet
   source: Code source
+  discover: Découvrir
+  news_hint: Ce que la dernière mise à jour a apporté.
+  read: Lire
+  tour: Visite guidée
+  tour_hint: Tous les boutons autour d’un livre, un par un. Elle ouvre le dernier livre utilisé.
+  start: Commencer
+news:
+  title: Nouveautés
+  soon: Pas encore publié
+  ask: Voulez-vous voir où tout se trouve ?
+  later: Plus tard
+  tour: Faire la visite
+tour:
+  next: Suivant
+  done: Terminer
+  end: Quitter la visite
+  new_book: Tout commence ici. Donnez une idée et l’IA écrit les premières pages. Revenez à cette visite quand vous aurez un livre, dans Réglages › Mises à jour et à propos.
+  library: Retour à votre étagère, où se trouvent vos livres et où commencent les nouveaux.
+  contents: Les chapitres du livre. Cliquez sur l’un d’eux pour y aller.
+  scroll: Transforme le livre en une large colonne, avec un texte plus grand. Cliquez encore pour revenir au livre, à la même ligne. Des boutons pour changer la taille du texte apparaissent à côté.
+  full: Deux pages d’un bord à l’autre, et rien d’autre. Amenez le pointeur en haut pour les boutons, en bas pour écrire à l’IA. F11 l’ouvre, Échap le quitte.
+  edit: Cliquez pour écrire vous-même dans le livre, ou pour sélectionner un passage pour l’IA. Sans lui, la souris ne fait que tourner les pages.
+  remarks: Les remarques d’un second lecteur sur vos chapitres. Acceptez ou refusez chacune. Il ne lit que si vous le demandez.
+  cast: Qui se trouve dans les pages que vous lisez, avec son portrait et la raison de sa présence. L’IA lit chaque chapitre une fois pour l’expliquer, seulement quand ce panneau est ouvert.
+  memory: Ce que l’IA retient de votre histoire. Vos personnages y ont leur portrait. Refaites-le, retirez-le ou ajoutez-en un. Il peut révéler l’intrigue, et demande donc avant de montrer quoi que ce soit.
+  prompt_title: Votre demande
+  prompt: Dites ce qui doit arriver et l’IA l’écrit dans le livre. En dessous, choisissez sa façon de travailler et son modèle.
+  files: Déposez des images, des PDF, des documents Word ou des textes n’importe où sur le livre, collez-les, ou choisissez-les ici. L’IA les lit avec votre demande. Elle peut aussi imprimer une image dans le livre ou sur sa couverture.
+  auto: L’histoire s’écrit pendant que vous lisez, environ cinq pages en avance. Cliquez pour l’activer, puis de nouveau pour l’arrêter ou la mener à sa fin.
+  talk: Tout ce que vous avez demandé et ce que l’IA a fait. Arrêtez une réponse, réessayez, annulez ou rétablissez ses changements. Pointez un message pour le copier, ou pour modifier votre demande et la renvoyer.
+  settings: Apparence et langue, modèles et dépenses. Dans Mises à jour et à propos, retrouvez cette visite à tout moment.
 tools:
   read_chapter: Lecture d’un chapitre
   create_chapter: Création d’un chapitre
@@ -501,6 +547,8 @@ tools:
   report_remarks: Relecture du chapitre
   continue_story: Écriture des prochaines pages
   search_web: Recherche sur le web
+  read_document: Lecture d’un document
+  use_picture: Mise en place de votre image
 skills:
   start-book: Commencer un livre
   create-character: Créer un personnage

@@ -1,4 +1,5 @@
 use async_trait::async_trait;
+use base64::{Engine as _, engine::general_purpose::STANDARD};
 use bookmark_core::{
     Error, Result,
     ai::{
@@ -88,6 +89,10 @@ impl TextModel for OpenRouter {
         let Body { data } = decode(check(response).await?).await?;
         Ok(data.into_usage())
     }
+
+    async fn sees_pictures(&self, model: &str) -> bool {
+        self.sight(model).await.unwrap_or(true)
+    }
 }
 
 fn body(request: &ChatRequest) -> Value {
@@ -120,6 +125,16 @@ fn message(message: &Message) -> Value {
     match message {
         Message::System(content) => json!({"role": "system", "content": content}),
         Message::User(content) => json!({"role": "user", "content": content}),
+        Message::UserWithPictures { text, pictures } => {
+            let mut parts = vec![json!({"type": "text", "text": text})];
+            for picture in pictures {
+                let data = STANDARD.encode(&picture.bytes);
+                let url = format!("data:{};base64,{data}", picture.media_type);
+                parts.push(json!({"type": "text", "text": format!("Picture: {}", picture.name)}));
+                parts.push(json!({"type": "image_url", "image_url": {"url": url}}));
+            }
+            json!({"role": "user", "content": parts})
+        }
         Message::ToolResult { call_id, content } => {
             json!({"role": "tool", "tool_call_id": call_id, "content": content})
         }

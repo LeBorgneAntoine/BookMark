@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use bookmark_agent::{
     APPEND_TO_CHAPTER, AgentEvent, Change, OFFER_DIRECTIONS, ProseMode, RunRequest, WRITE_CHAPTER,
 };
-use bookmark_core::{conversation::ActionRecord, id::ChapterId};
+use bookmark_core::{attachment::Attachment, conversation::ActionRecord, id::ChapterId};
 use gpui::{Context, Task};
 use tokio_util::sync::CancellationToken;
 
@@ -46,6 +46,7 @@ pub enum Outcome {
 #[derive(Debug, Default)]
 pub struct Progress {
     pub prompt: String,
+    pub files: Vec<Attachment>,
     pub text: String,
     /// Tool being used.
     pub activity: Option<String>,
@@ -65,8 +66,8 @@ pub enum Reaction {
 }
 
 impl Progress {
-    pub fn new(prompt: String) -> Self {
-        Self { prompt, ..Self::default() }
+    pub fn new(prompt: String, files: Vec<Attachment>) -> Self {
+        Self { prompt, files, ..Self::default() }
     }
 
     /// Whether prose went into the book.

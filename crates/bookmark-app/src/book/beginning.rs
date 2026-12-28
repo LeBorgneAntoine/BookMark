@@ -2,15 +2,16 @@
 
 use bookmark_core::{
     Library, Result,
+    attachment::Attachment,
     book::BookDetails,
     context::{ContextData, ContextKind},
     id::BookId,
 };
 use bookmark_ui::{ActiveTokens as _, IconName, Row, Toggle, icon_button};
 use gpui::{
-    Context, Entity, EventEmitter, InteractiveElement as _, IntoElement, ParentElement as _,
-    Render, StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _,
-    px, rems,
+    AppContext as _, Context, Entity, EventEmitter, InteractiveElement as _, IntoElement,
+    ParentElement as _, Render, StatefulInteractiveElement as _, Styled as _, Window, div,
+    prelude::FluentBuilder as _, px, rems,
 };
 use gpui_component::{
     Icon, Sizable as _, WindowExt as _,
@@ -23,6 +24,7 @@ use gpui_component::{
 use super::forms::{area, field, line};
 use crate::{
     dialogs::{Form, report},
+    files::{Files, invitation, takes_files},
     preferences::settings,
     services::services,
     settings::Page,
@@ -38,6 +40,8 @@ pub struct Created {
     pub book: BookId,
     /// What the author asked for, or `None` to leave the book empty.
     pub idea: Option<String>,
+    /// What it can read or look at.
+    pub files: Vec<Attachment>,
 }
 
 struct Person {
@@ -56,6 +60,7 @@ struct Sketch {
 
 pub struct NewBookForm {
     idea: Entity<TextareaState>,
+    files: Entity<Files>,
     people: Vec<Person>,
     next_key: usize,
     /// Whether the story will go on by itself after its beginning.
@@ -71,9 +76,12 @@ impl NewBookForm {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let idea = area("", tr!("beginning.idea_hint"), (6, 12), window, cx);
         idea.update(cx, |idea, cx| idea.focus(window, cx));
+        let files = cx.new(Files::in_form);
+        cx.observe(&files, |_, _, cx| cx.notify()).detach();
         let ready = services(cx).secrets.api_key().is_ok_and(|key| key.is_some());
         Self {
             idea,
+            files,
             people: Vec::new(),
             next_key: 0,
             auto: false,
@@ -93,6 +101,9 @@ impl NewBookForm {
     }
 
     fn create(&self, with_ai: bool, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if with_ai && self.files.read(cx).is_reading() {
+            return false;
+        }
         let idea = self.idea.read(cx).value().trim().to_owned();
         let people: Vec<_> = self
             .people
@@ -110,9 +121,15 @@ impl NewBookForm {
             ..Default::default()
         };
         let auto = with_ai && self.auto;
-        match save(&services(cx).library, details, &people, auto) {
-            Ok(book) => {
-                cx.emit(Created { book, idea: with_ai.then_some(idea) });
+        let library = services(cx).library.clone();
+        let saved = save(&library, details, &people, auto).and_then(|book| {
+            // Only the AI has a use for them.
+            let files = if with_ai { self.files.read(cx).keep(&library, &book)? } else { vec![] };
+            Ok((book, files))
+        });
+        match saved {
+            Ok((book, files)) => {
+                cx.emit(Created { book, idea: with_ai.then_some(idea), files });
                 true
             }
             Err(error) => {
@@ -209,9 +226,31 @@ impl Render for NewBookForm {
             .icon(Icon::new(IconName::Plus))
             .label(tr!("beginning.add_person"))
             .on_click(cx.listener(|this, _, window, cx| this.add_person(window, cx)));
-        v_flex()
+        let pasted = self.files.clone();
+        let attach = Button::new("attach")
+            .small()
+            .icon(Icon::new(IconName::Paperclip))
+            .label(tr!("files.attach"))
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.files.update(cx, |files, cx| files.choose(cx));
+            }));
+        let idea = v_flex()
+            .relative()
+            .gap_2()
+            .child(Textarea::new(&self.idea).on_paste(move |clipboard, _, cx| {
+                pasted.update(cx, |files, cx| files.paste(clipboard, cx))
+            }))
+            .child(self.files.clone())
+            .child(h_flex().child(attach))
+            .children(invitation(&self.files, cx));
+        let focused = self.idea.clone();
+        let dropped = move |window: &mut Window, cx: &mut gpui::App| {
+            focused.update(cx, |idea, cx| idea.focus(window, cx));
+        };
+        let form = v_flex()
+            .relative()
             .gap_4()
-            .child(field(tr!("beginning.idea"), Textarea::new(&self.idea), cx))
+            .child(field(tr!("beginning.idea"), idea, cx))
             .child(field(
                 tr!("beginning.people"),
                 v_flex()
@@ -280,7 +319,8 @@ impl Render for NewBookForm {
                             }
                         })),
                 ),
-            )
+            );
+        takes_files(form, &self.files, dropped, cx)
     }
 }
 

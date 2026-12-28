@@ -29,10 +29,15 @@ struct Session {
     maximized: bool,
     /// By book.
     places: HashMap<String, Place>,
+    /// The version of the application that ran last, and the one used before it.
+    version: Option<String>,
+    before: Option<String>,
 }
 
 pub struct SessionStore {
     session: Session,
+    /// Whether nothing was found from an earlier start.
+    first: bool,
     path: PathBuf,
     saving: Option<Task<()>>,
     /// Where the window was asked to open.
@@ -45,11 +50,17 @@ impl Global for SessionStore {}
 
 pub fn install(cx: &mut App) {
     let path = services(cx).paths.config.join("session.json");
-    let session = std::fs::read(&path)
-        .ok()
-        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-        .unwrap_or_default();
-    cx.set_global(SessionStore { session, path, saving: None, asked: [0.0; 4], drift: None });
+    let kept = std::fs::read(&path).ok();
+    let first = kept.is_none();
+    let session = kept.and_then(|bytes| serde_json::from_slice(&bytes).ok()).unwrap_or_default();
+    cx.set_global(SessionStore {
+        session,
+        first,
+        path,
+        saving: None,
+        asked: [0.0; 4],
+        drift: None,
+    });
 }
 
 fn change(cx: &mut App, edit: impl FnOnce(&mut Session)) {
@@ -130,6 +141,21 @@ pub fn remember_window(window: &Window, cx: &mut App) {
         session.window = Some(std::array::from_fn(|i| bounds[i] - drift[i]));
         session.maximized = maximized;
     });
+}
+
+/// Whether the application starts for the first time.
+pub fn is_first(cx: &App) -> bool {
+    cx.global::<SessionStore>().first
+}
+
+/// The version that ran last, and the one used before it.
+pub fn versions(cx: &App) -> (Option<String>, Option<String>) {
+    let session = &cx.global::<SessionStore>().session;
+    (session.version.clone(), session.before.clone())
+}
+
+pub fn remember_versions(version: String, before: Option<String>, cx: &mut App) {
+    change(cx, |session| (session.version, session.before) = (Some(version), before));
 }
 
 pub fn place(book: &BookId, cx: &App) -> Option<Place> {

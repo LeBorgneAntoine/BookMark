@@ -2,8 +2,8 @@
 
 use std::time::Duration;
 
-use bookmark_core::{id::BookId, settings::Reader};
-use bookmark_ui::{ActiveTokens as _, IconName, TopBar, icon_button, motion::ease_out};
+use bookmark_core::{attachment::Attachment, id::BookId, settings::Reader};
+use bookmark_ui::{ActiveTokens as _, IconName, TopBar, icon_button, landmark, motion::ease_out};
 use gpui::{
     Animation, AnimationExt as _, AnyElement, App, AppContext as _, Context, Entity,
     Focusable as _, Global, InteractiveElement as _, IntoElement, KeyBinding, ParentElement as _,
@@ -15,6 +15,7 @@ use gpui_component::{
     button::{Button, ButtonVariants as _},
     v_flex,
 };
+use semver::Version;
 
 use crate::{
     book::{
@@ -26,6 +27,7 @@ use crate::{
     },
     dialogs::report,
     library::LibraryView,
+    news::{self, Tour, TourEvent},
     passage::Passage,
     preferences,
     services::services,
@@ -47,6 +49,7 @@ pub enum Destination {
     NewBook {
         book: BookId,
         idea: String,
+        files: Vec<Attachment>,
     },
     Settings(Page),
 }
@@ -66,6 +69,8 @@ pub struct Shell {
     /// Whether the window was asked to fill the screen, for a book read that way.
     full: bool,
     title: SharedString,
+    /// The guided tour, and what tells when it is over.
+    tour: Option<(Entity<Tour>, Subscription)>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -83,7 +88,18 @@ pub fn navigate(to: Destination, window: &mut Window, cx: &mut App) {
     }
 }
 
+/// Goes round what came after a version, or round everything. The buttons are around a book, so
+/// the one used last opens if none is there.
+pub fn start_tour(before: Option<Version>, window: &mut Window, cx: &mut App) {
+    if let Some(shell) = cx.global::<Current>().0.upgrade() {
+        window.defer(cx, move |window, cx| {
+            shell.update(cx, |shell, cx| shell.guide(before.as_ref(), window, cx));
+        });
+    }
+}
+
 pub fn bind_keys(cx: &mut App) {
+    let tour = Some(news::KEY_CONTEXT);
     let stage = Some(stage::KEY_CONTEXT);
     cx.bind_keys([
         KeyBinding::new("right", NextPage, stage),
@@ -101,6 +117,10 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("escape", StopEditing, stage),
         KeyBinding::new("escape", StepBack, Some(book::KEY_CONTEXT)),
         KeyBinding::new("f11", FullScreen, Some(book::KEY_CONTEXT)),
+        KeyBinding::new("right", news::NextStop, tour),
+        KeyBinding::new("enter", news::NextStop, tour),
+        KeyBinding::new("left", news::PreviousStop, tour),
+        KeyBinding::new("escape", news::EndTour, tour),
         KeyBinding::new("ctrl-,", OpenSettings, None),
         KeyBinding::new("escape", Leave, Some("Settings")),
         KeyBinding::new("ctrl-q", Quit, None),
@@ -113,7 +133,10 @@ impl Shell {
         cx.set_global(current);
         let library = cx.new(|cx| LibraryView::new(window, cx));
         let updates = updates(cx);
-        window.on_next_frame(|window, cx| session::settle_window(window, cx));
+        window.on_next_frame(|window, cx| {
+            session::settle_window(window, cx);
+            news::greet(window, cx);
+        });
         let subscriptions = vec![
             cx.observe(&updates, |_, _, cx| cx.notify()),
             cx.observe_window_bounds(window, |_, window, cx| {
@@ -131,11 +154,13 @@ impl Shell {
             fades: true,
             full: false,
             title: SharedString::default(),
+            tour: None,
             _subscriptions: subscriptions,
         }
     }
 
     fn go(&mut self, to: Destination, window: &mut Window, cx: &mut Context<Self>) {
+        self.end_tour(cx);
         match to {
             Destination::Settings(page) => {
                 if let Some(book) = &self.book {
@@ -182,15 +207,53 @@ impl Shell {
                     return;
                 }
             }
-            Destination::NewBook { book, idea } => {
+            Destination::NewBook { book, idea, files } => {
                 self.settings = None;
                 self.close_book(window, cx);
-                self.open_book(book, Some(idea), window, cx);
+                self.open_book(book, Some((idea, files)), window, cx);
                 return;
             }
         }
         self.end_passage(cx);
         self.appear(cx);
+    }
+
+    fn guide(&mut self, before: Option<&Version>, window: &mut Window, cx: &mut Context<Self>) {
+        let latest = || self.library.read(cx).latest().cloned();
+        let book = self.book.as_ref().map(|book| book.read(cx).id().clone()).or_else(latest);
+        let has_book = book.is_some();
+        if let Some(book) = book {
+            self.go(Destination::Book(book), window, cx);
+        } else {
+            self.leave_settings(window, cx);
+        }
+        let tour = cx.new(|cx| Tour::new(before, has_book, cx));
+        let over = cx.subscribe_in(&tour, window, |this, _, event, window, cx| match event {
+            TourEvent::Ended => {
+                this.end_tour(cx);
+                this.focus_view(window, cx);
+            }
+        });
+        self.tour = Some((tour, over));
+        cx.notify();
+    }
+
+    fn end_tour(&mut self, cx: &mut Context<Self>) {
+        if self.tour.take().is_some() {
+            if let Some(book) = &self.book {
+                book.update(cx, |book, cx| book.set_guided(false, cx));
+            }
+            cx.notify();
+        }
+    }
+
+    /// Gives the keyboard to what is under the settings or the tour.
+    fn focus_view(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let focus = match &self.book {
+            Some(book) => book.focus_handle(cx),
+            None => self.library.focus_handle(cx),
+        };
+        focus.focus(window, cx);
     }
 
     /// Fades the view in.
@@ -250,7 +313,7 @@ impl Shell {
     fn open_book(
         &mut self,
         id: BookId,
-        idea: Option<String>,
+        beginning: Option<(String, Vec<Attachment>)>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -267,8 +330,8 @@ impl Shell {
                 Ok(loaded) => {
                     let book = cx.new(|cx| BookView::new(loaded, window, cx));
                     this.show_book(book.clone(), window, cx);
-                    if let Some(idea) = idea {
-                        book.update(cx, |book, cx| book.begin(&idea, window, cx));
+                    if let Some((idea, files)) = beginning {
+                        book.update(cx, |book, cx| book.begin(&idea, files, window, cx));
                     }
                 }
                 Err(error) => report(&error, window, cx),
@@ -291,11 +354,7 @@ impl Shell {
     /// Leaves the settings for the view under them.
     fn leave_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.settings.take().is_some() {
-            let focus = match &self.book {
-                Some(book) => book.focus_handle(cx),
-                None => self.library.focus_handle(cx),
-            };
-            focus.focus(window, cx);
+            self.focus_view(window, cx);
             self.appear(cx);
         }
     }
@@ -330,12 +389,14 @@ impl Shell {
                 .detach();
             });
         }
+        let guided = self.tour.is_some();
         let Some(book) = &self.book else { return false };
         // The window takes a moment, and pages made for its old size would show enlarged.
         let there = full && window.is_fullscreen();
         let whole = there && self.settings.is_none() && book.read(cx).can_be_whole();
         book.update(cx, |book, cx| {
             book.set_whole(whole, cx);
+            book.set_guided(guided, cx);
             book.tick_edges(window, cx);
         });
         whole
@@ -407,10 +468,12 @@ impl Render for Shell {
             })
             .when_some(Self::update_button(cx), TopBar::right);
         let settings_button = || {
-            icon_button("settings", IconName::Settings, tr!("settings.title")).on_click(
-                |_, window, cx| {
+            let button = icon_button("settings", IconName::Settings, tr!("settings.title"));
+            landmark(
+                "settings",
+                button.on_click(|_, window, cx| {
                     navigate(Destination::Settings(Page::General), window, cx);
-                },
+                }),
             )
         };
         let (bar, view) = match (&self.settings, &self.book) {
@@ -439,6 +502,9 @@ impl Render for Shell {
         let travelling =
             self.passage.as_ref().map(|passage| passage.render(&self.library, window, cx));
         let seen = self.book.as_ref().map_or(1.0, |book| book.read(cx).bar_seen());
+        // Once the book has come from the shelf.
+        let ready = self.passage.is_none() && self.settings.is_none();
+        let tour = self.tour.as_ref().filter(|_| ready).map(|(tour, _)| tour.clone());
         let mut bar = Some(bar);
         let area = div().flex_1().min_h_0().w_full().relative();
         v_flex()
@@ -481,5 +547,6 @@ impl Render for Shell {
                     .shadow_lg()
                     .child(bar)
             }))
+            .children(tour)
     }
 }

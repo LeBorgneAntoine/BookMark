@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.0
+
+- See what is new: after an update, a popup tells what changed since the version you had. Read it again in Settings › Updates and about
+- Files for the AI: drop pictures, PDFs, Word or LibreOffice documents, e-books and texts anywhere on an open book, paste them, or choose them with the paperclip. The AI reads them with your request, and can also print your picture in the book or on its cover. A new book can begin from files too
+- A guided tour: a light goes from one button to the next and a card says what it does. Take it from the popup for what is new, or from Settings › Updates and about for everything. It only shows, so it costs nothing, and Auto story waits meanwhile
+
 ## 0.3.0
 
 - What you pay for is kept. A text the AI could not finish or wrote down badly goes into the book up to its last whole sentence. An AI that stops after a promise, or without a word, is asked once to do the work. If nothing comes of it you are told so, with what it cost, and it no longer repeats the same failure at your expense

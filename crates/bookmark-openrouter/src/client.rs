@@ -29,6 +29,8 @@ pub struct OpenRouter {
     secrets: Arc<dyn SecretStore>,
     pub(crate) image_catalog: OnceCell<Vec<ImageModelEntry>>,
     pub(crate) image_prices: OnceCell<HashMap<String, Price>>,
+    /// Every text model, and whether it can look at pictures.
+    pub(crate) sight: OnceCell<HashMap<String, bool>>,
 }
 
 #[derive(Deserialize)]
@@ -58,6 +60,7 @@ impl OpenRouter {
             secrets,
             image_catalog: OnceCell::new(),
             image_prices: OnceCell::new(),
+            sight: OnceCell::new(),
         })
     }
 
