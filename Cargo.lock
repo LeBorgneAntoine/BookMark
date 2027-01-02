@@ -602,7 +602,7 @@ dependencies = [
 
 [[package]]
 name = "bookmark-agent"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "async-trait",
  "bookmark-core",
@@ -620,7 +620,7 @@ dependencies = [
 
 [[package]]
 name = "bookmark-app"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "bookmark-agent",
  "bookmark-core",
@@ -655,7 +655,7 @@ dependencies = [
 
 [[package]]
 name = "bookmark-core"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "async-trait",
  "jiff 0.2.46",
@@ -667,7 +667,7 @@ dependencies = [
 
 [[package]]
 name = "bookmark-export"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "bookmark-core",
  "bookmark-typeset",
@@ -681,7 +681,7 @@ dependencies = [
 
 [[package]]
 name = "bookmark-import"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "bookmark-core",
  "encoding_rs",
@@ -695,7 +695,7 @@ dependencies = [
 
 [[package]]
 name = "bookmark-openrouter"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -711,7 +711,7 @@ dependencies = [
 
 [[package]]
 name = "bookmark-storage"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "bookmark-core",
  "keyring",
@@ -723,7 +723,7 @@ dependencies = [
 
 [[package]]
 name = "bookmark-typeset"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "cosmic-text",
  "hypher",
@@ -733,7 +733,7 @@ dependencies = [
 
 [[package]]
 name = "bookmark-ui"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "gpui",
  "gpui-base",
@@ -745,7 +745,7 @@ dependencies = [
 
 [[package]]
 name = "bookmark-update"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "base64 0.22.1",
  "futures-util",

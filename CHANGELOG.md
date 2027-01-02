@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.5.0
+
+- Badges in “Who is here”: under each name, what the character is to the main character, such as “Ada’s sister”, and their role, such as “Head chef”. They only tell what your reading has reached. A chapter that was already explained is read once more to add them
+
 ## 0.4.0
 
 - See what is new: after an update, a popup tells what changed since the version you had. Read it again in Settings › Updates and about

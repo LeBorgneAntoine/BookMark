@@ -359,6 +359,31 @@ pub fn caption(text: impl Into<SharedString>, cx: &App) -> Div {
         .child(text.into())
 }
 
+/// A few words about something, next to its name. `icon` makes it stand out.
+pub fn badge(text: impl Into<SharedString>, icon: Option<IconName>, cx: &App) -> Div {
+    let t = cx.tokens();
+    let (ground, ink) =
+        if icon.is_some() { (t.accent.opacity(0.18), t.text) } else { (t.active, t.soft) };
+    h_flex()
+        .max_w_full()
+        .items_start()
+        .gap_1()
+        .px(px(7.0))
+        .py(px(2.0))
+        .rounded(px(7.0))
+        .bg(ground)
+        .text_color(ink)
+        .text_size(rems(0.78))
+        .line_height(rems(1.05))
+        .children(icon.map(|icon| {
+            div()
+                .flex_none()
+                .pt(px(1.5))
+                .child(Icon::new(icon).size(rems(0.78)).text_color(t.accent))
+        }))
+        .child(div().min_w_0().child(text.into()))
+}
+
 /// Says that a place is empty and what to do about it.
 pub fn empty_state(
     icon: IconName,

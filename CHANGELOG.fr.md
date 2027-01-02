@@ -2,6 +2,10 @@
 
 Les notes des versions, telles que l’application les montre en français. Les versions plus anciennes sont en anglais dans [CHANGELOG.md](CHANGELOG.md).
 
+## 0.5.0
+
+- Des badges dans « Qui est là » : sous chaque nom, le lien du personnage avec le personnage principal, comme « Sœur d’Ada », et son rôle, comme « Cheffe de cuisine ». Ils ne disent que ce que votre lecture a atteint. Un chapitre déjà expliqué est relu une fois pour les ajouter
+
 ## 0.4.0
 
 - Découvrez les nouveautés : après une mise à jour, une fenêtre dit ce qui a changé depuis la version que vous aviez. Relisez-la dans Réglages › Mises à jour et à propos

@@ -6,10 +6,10 @@
 use std::{collections::HashMap, time::Duration};
 
 use bookmark_core::{
-    cast::{Present, present},
+    cast::{Present, Standing, present, standing},
     id::ChapterId,
 };
-use bookmark_ui::{ActiveTokens as _, IconName, caption, empty_state};
+use bookmark_ui::{ActiveTokens as _, IconName, badge, caption, empty_state};
 use gpui::{
     AnyElement, Context, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
     SharedString, StatefulInteractiveElement as _, Styled as _, Task, Window, div,
@@ -55,7 +55,10 @@ impl BookView {
             let Some(chapter) = stage.layout().chapters.get(index) else { continue };
             let meta = self.book.chapters.iter().find(|meta| meta.id == chapter.id);
             let cast = meta.and_then(|meta| meta.cast.as_ref());
-            for one in present(&self.context, cast, &chapter.source, &seen) {
+            let earlier = self.book.chapters.iter().take_while(|meta| meta.id != chapter.id);
+            let earlier: Vec<_> = earlier.filter_map(|meta| meta.cast.as_ref()).collect();
+            for mut one in present(&self.context, cast, &chapter.source, &seen) {
+                one.standing = standing(earlier.iter().copied(), &one.name, one.standing);
                 match people.iter_mut().find(|other| other.name == one.name) {
                     Some(other) if other.only_named && !one.only_named => *other = one,
                     Some(_) => {}
@@ -76,8 +79,10 @@ impl BookView {
             if chapter.source.len() < TOO_SHORT {
                 return None;
             }
-            let explained =
-                meta.cast.as_ref().is_some_and(|cast| cast.explains(&chapter.source, &seen));
+            let explained = meta
+                .cast
+                .as_ref()
+                .is_some_and(|cast| cast.ranked && cast.explains(&chapter.source, &seen));
             // What is still being written will be read once it is there.
             let writing = draft.is_some_and(|draft| draft.chapter == chapter.id);
             let read = self.asking.read.get(&chapter.id).copied();
@@ -260,11 +265,18 @@ impl BookView {
             (None, Some(excerpt)) => (excerpt.clone().into(), true),
             (None, None) => (SharedString::default(), false),
         };
+        let badges = badges(&person.standing);
+        let label = badges.iter().fold(person.name.clone(), |label, (text, _)| label + ", " + text);
+        let badges = badges.into_iter().map(|(text, icon)| badge(text, icon, cx));
+        let badges: Vec<_> = badges.collect();
         let words = v_flex()
             .flex_1()
             .min_w_0()
             .gap(px(2.0))
             .child(div().font_weight(FontWeight::MEDIUM).child(person.name.clone()))
+            .when(!badges.is_empty(), |this| {
+                this.child(h_flex().w_full().flex_wrap().gap_1().py(px(2.0)).children(badges))
+            })
             .when(!text.is_empty(), |this| {
                 this.child(
                     div()
@@ -309,7 +321,7 @@ impl BookView {
         v_flex()
             .id(SharedString::from(format!("person-{name}")))
             .role(gpui::Role::Button)
-            .aria_label(person.name.clone())
+            .aria_label(label)
             .tab_index(0)
             .w_full()
             .gap_3()
@@ -326,4 +338,14 @@ impl BookView {
             .child(h_flex().items_start().gap_3().child(small).child(words))
             .children(large)
     }
+}
+
+/// What the badges of somebody say: first what they are to the main characters, then their
+/// place in the world.
+fn badges(standing: &Standing) -> Vec<(SharedString, Option<IconName>)> {
+    let main = standing.main.then(|| (tr!("cast.main"), Some(IconName::Star)));
+    let tie =
+        (!standing.tie.is_empty()).then(|| (standing.tie.clone().into(), Some(IconName::Link)));
+    let role = (!standing.role.is_empty()).then(|| (standing.role.clone().into(), None));
+    [main, tie, role].into_iter().flatten().collect()
 }

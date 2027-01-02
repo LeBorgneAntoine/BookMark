@@ -265,13 +265,14 @@ fn a_portrait_stays_with_its_character() {
 
 #[test]
 fn notes_on_the_cast_do_not_make_a_book_more_recent() {
-    use bookmark_core::cast::{Cast, Presence, Scene};
+    use bookmark_core::cast::{Cast, Presence, Scene, Standing};
     let (_dir, library) = library();
     let id = book(&library, "Salt").id;
     let chapter = library.create_chapter(&id, "One", "", None).unwrap().id;
     library.write_chapter(&id, &chapter, "Ada waits.").unwrap();
     let before = library.book(&id).unwrap();
-    let present = vec![Presence { name: "Ada".into(), why: "Waits".into() }];
+    let standing = Standing { main: true, role: "Keeper".into(), tie: String::new() };
+    let present = vec![Presence { name: "Ada".into(), why: "Waits".into(), standing }];
     let cast = Cast::new("Ada waits.", vec![Scene { start: "Ada".into(), present }]).unwrap();
     library.set_cast(&id, &chapter, cast.clone()).unwrap();
     let after = library.book(&id).unwrap();

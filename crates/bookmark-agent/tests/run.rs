@@ -1056,8 +1056,8 @@ async fn a_character_gets_a_portrait_without_a_word_in_the_conversation() {
 async fn the_cast_is_noted_without_the_secrets_of_the_story() {
     let scenes = |start: &str, name: &str| {
         json!({"scenes": [
-            {"start": "The boat", "present": [{"name": "Ada", "why": "Leaves home"}]},
-            {"start": start, "present": [{"name": name, "why": "Rings the bell"}]},
+            {"start": "The boat", "present": [{"name": "Ada", "why": "Leaves home", "main": "true", "role": "Clockmaker", "tie": null}]},
+            {"start": start, "present": [{"name": name, "why": "Rings the bell", "tie": "Ada's ferryman"}]},
         ]})
     };
     let world = World::new(vec![
@@ -1067,7 +1067,7 @@ async fn the_cast_is_noted_without_the_secrets_of_the_story() {
     world.chapter("One", "The boat left.\n\nA bell rang. Marec was there.");
     let secret = bookmark_core::context::ContextData {
         kind: ContextKind::Character,
-        name: "Marec".into(),
+        name: "Old Marec".into(),
         summary: "The murderer".into(),
         details: String::new(),
         pinned: true,
@@ -1090,7 +1090,18 @@ async fn the_cast_is_noted_without_the_secrets_of_the_story() {
     agent.note_cast(&book.id, &chapter, &world.settings).await.unwrap();
     let cast = world.library.book(&book.id).unwrap().chapters[0].cast.clone().unwrap();
     assert_eq!(cast.scenes.len(), 2);
+    let ada = &cast.scenes[0].present[0].standing;
+    assert!(ada.main && ada.role == "Clockmaker" && ada.tie.is_empty());
+
+    // The next chapter is read with what the reader was told in this one.
+    world.chapter("Two", "Marec rang again.");
+    let next = world.library.book(&book.id).unwrap().chapters[1].id.clone();
+    let again = Turn::Call(vec![("report_cast", scenes("", "Marec"))]);
+    world.script.turns.lock().unwrap().push_back(again);
+    agent.note_cast(&book.id, &next, &world.settings).await.unwrap();
     let requests = world.script.requests.lock().unwrap();
+    let Message::System(told) = &requests.last().unwrap().messages[0] else { panic!() };
+    assert!(told.contains("- Old Marec | tie: Ada's ferryman"));
     for message in requests.iter().flat_map(|request| &request.messages) {
         assert!(!format!("{message:?}").contains("murderer"));
     }

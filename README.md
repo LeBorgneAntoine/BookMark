@@ -32,7 +32,7 @@ BookMark tells you when a new version exists and installs it when you agree. Upd
 - **Export.** Save a book as an EPUB for e-readers, or as a PDF in paperback format to print, with its cover and pictures.
 - **Story memory.** Characters, places, relationships, events, objects, rules of the world and notes. The AI reads it before it writes, and adds to it. It stays closed, behind a warning, so that it spoils nothing.
 - **Faces.** Every new character gets a portrait, unless you prefer not.
-- **Who is here.** A panel lists the characters of the pages you are reading and why they are there, without spoiling what follows.
+- **Who is here.** A panel lists the characters of the pages you are reading, their role, what they are to the main character and why they are there, without spoiling what follows.
 - **Your files.** Drop pictures, PDFs, Word documents or texts on the book, and the AI works from them. It can also print your pictures in the book or on its cover.
 - **Facts.** The AI looks things up on the web when the story leans on something real, and shows its sources.
 - **Skills.** Instructions that teach the AI how to begin a book, hold a reader, plant a twist, write dialogue, polish, illustrate and more. They are lessons with steps and examples, so that small, cheap models can follow them. Add your own as Markdown files: see [Writing skills](docs/SKILLS.md).

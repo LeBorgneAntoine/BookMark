@@ -6,6 +6,7 @@ use bookmark_core::{
     ai::Message,
     auto::{NextPart, PART_WORDS, Place},
     book::{Book, Division},
+    cast::Standing,
     context::{ContextEntry, ContextKind},
     conversation::{ConversationEntry, Role},
     id::ChapterId,
@@ -44,6 +45,11 @@ film. The reader opens it in the middle of a page to remember who these people a
 2. For each scene, copy its first words exactly.
 3. List everybody who is there or takes part in it, even from afar, such as on the telephone. Leave out those who are only thought of or talked about. If the narrator says I, the narrator is there too.
 4. For each, say in one short sentence who they are and why they are here: what they came for, or what they do.
+5. Say also who they are in the story, in a few words each. The examples come from another book, about a woman called Nora.
+   - `main`: true for the one or two people the whole book follows, false for all others.
+   - `role`: their position, job or rank. Good: “Head chef of the Blue Door”, “Kitchen hand”, “King of the North”. Bad: “A brave man”, “Helps Nora”.
+   - `tie`: what they are to a main character, with that name. Good: “Nora's sister”, “Nora's boss”, “Hired by Nora”. Bad: “Knows Nora”.
+   Leave `role` or `tie` empty rather than guess. Keep the words given in the list of characters, unless this chapter changes them.
 
 - Tell only what the reader knows at the beginning of the scene, or learns in it. Never what comes later, never a secret, never that something will matter.
 - If the text hides who somebody is, call them what the text calls them.
@@ -160,11 +166,20 @@ pub fn reading(
 
 /// What the maker of notes on the characters gets: the chapter, and nothing the reader has not
 /// read yet. The memory of the story is left out, because of its secrets.
-pub fn casting(book: &Book, chapter: &ChapterId, characters: &[&str], text: &str) -> Vec<Message> {
+pub fn casting(
+    book: &Book,
+    chapter: &ChapterId,
+    characters: &[(&str, Standing)],
+    text: &str,
+) -> Vec<Message> {
     let number = book.chapters.iter().position(|other| &other.id == chapter).unwrap_or_default();
     let mut system = String::from(CASTING);
-    let names = if characters.is_empty() { "(none yet)".into() } else { characters.join("\n- ") };
-    section(&mut system, "Characters of the book", &format!("- {names}"));
+    let mut names: Vec<_> =
+        characters.iter().map(|(name, known)| introduced(name, known)).collect();
+    if names.is_empty() {
+        names.push("- (none yet)".into());
+    }
+    section(&mut system, "Characters of the book", &names.join("\n"));
     let earlier: Vec<_> = book.chapters[..number]
         .iter()
         .filter(|chapter| !chapter.summary.is_empty())
@@ -178,6 +193,19 @@ pub fn casting(book: &Book, chapter: &ChapterId, characters: &[&str], text: &str
         text.trim(),
     );
     vec![Message::System(system), Message::User(user)]
+}
+
+fn introduced(name: &str, known: &Standing) -> String {
+    let mut line = format!("- {name}");
+    if known.main {
+        line += " | main: true";
+    }
+    for (label, text) in [("role", &known.role), ("tie", &known.tie)] {
+        if !text.is_empty() {
+            line += &format!(" | {label}: {text}");
+        }
+    }
+    line
 }
 
 /// The end of what comes before, at most `room` characters of it.

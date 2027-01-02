@@ -104,7 +104,9 @@ When the request is sent, `Library::keep_file` gives the content to the book: a 
 
 ### Who is here
 
-`core/cast.rs` finds the characters in the text on screen by their names, at once and at no cost. What it cannot know, who is there without being named and why, comes from notes on the scenes of the chapter (`Cast`, kept with `ChapterMeta`). `Agent::note_cast` makes them the first time the panel stays open on a chapter, and again when the reader goes past the text they were made from. A scene is found again by its first words, never by a position. The model that takes the notes gets the names, the chapter and the summaries of those before it, not the story memory, and the panel does not show the memory either: both would give secrets away.
+`core/cast.rs` finds the characters in the text on screen by their names, at once and at no cost. What it cannot know, who is there without being named and why, comes from notes on the scenes of the chapter (`Cast`, kept with `ChapterMeta`). `Agent::note_cast` makes them the first time the panel stays open on a chapter, and again when the reader goes past the text they were made from. A scene is found again by its first words, never by a position. The notes also tell the `Standing` of people: whether they are a main character, their role and what they are to the main characters. It is told once, then only when it changes: `Cast::new` carries it from scene to scene, and `cast::standing` completes it from earlier chapters, never from later ones. The model gets those earlier words too, so that a badge does not change its wording without a reason. Notes made before there were standings (`Cast::ranked`) are made again when their chapter is read.
+
+The model that takes the notes gets the names, the chapter and the summaries of those before it, not the story memory, and the panel does not show the memory either: both would give secrets away.
 
 In the application, `book/stage.rs` keeps the list of the sheets in the air: a quick reader has several, and they never cross.
 

@@ -1,7 +1,8 @@
 //! Who is on the pages being read, and why.
 //!
 //! Names are found in the text itself, at no cost and at once. What an AI noted about the
-//! scenes of a chapter adds those who are there without being named, and says why everybody is.
+//! scenes of a chapter adds those who are there without being named, and says why everybody is
+//! and who they are to the main characters.
 
 use std::ops::Range;
 
@@ -9,7 +10,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     Error, Result,
-    context::{ContextEntry, ContextKind, find_by_name},
+    context::{ContextEntry, ContextKind},
     id::ContextId,
     passage::occurrences,
 };
@@ -21,6 +22,8 @@ const LONGEST_REASON: usize = 240;
 /// Text written after the notes that they may still speak for.
 const TOLERANCE: usize = 300;
 const LONGEST_EXCERPT: usize = 150;
+/// A role or a tie is read under a name.
+const LONGEST_STANDING: usize = 60;
 
 /// What is known about the scenes of a chapter.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -29,6 +32,9 @@ pub struct Cast {
     /// Length of the text the notes were made from.
     pub read: usize,
     pub scenes: Vec<Scene>,
+    /// Whether they tell the standing of people. Notes made before 0.5 do not.
+    #[serde(default)]
+    pub ranked: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -44,6 +50,110 @@ pub struct Scene {
 pub struct Presence {
     pub name: String,
     pub why: String,
+    #[serde(flatten)]
+    pub standing: Standing,
+}
+
+/// Who somebody is in the story, as far as the reader has been told.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Standing {
+    /// One of those the story is about.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub main: bool,
+    /// Their place in the world, such as "Chef of the Blue Door".
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub role: String,
+    /// What they are to the main characters, such as "Ada's sister".
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub tie: String,
+}
+
+impl Standing {
+    pub fn is_empty(&self) -> bool {
+        !self.main && self.role.is_empty() && self.tie.is_empty()
+    }
+
+    fn is_whole(&self) -> bool {
+        !self.role.is_empty() && (self.main || !self.tie.is_empty())
+    }
+
+    /// Fills what is missing with what was said earlier.
+    fn complete(&mut self, earlier: &Self) {
+        self.main |= earlier.main;
+        for (now, before) in [(&mut self.role, &earlier.role), (&mut self.tie, &earlier.tie)] {
+            if now.is_empty() {
+                now.clone_from(before);
+            }
+        }
+    }
+
+    /// Small models fill every field, even to say that there is nothing to say.
+    fn cleaned(self) -> Self {
+        const NOTHING: [&str; 13] = [
+            "-", "—", "none", "n/a", "na", "null", "unknown", "unnamed", "aucun", "aucune",
+            "inconnu", "inconnue", "néant",
+        ];
+        const MAIN: [&str; 8] = [
+            "main",
+            "main character",
+            "the main character",
+            "protagonist",
+            "personnage principal",
+            "le personnage principal",
+            "protagoniste",
+            "héroïne",
+        ];
+        let mut main = self.main;
+        let mut clean = |text: String| {
+            let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+            let text = text.trim_end_matches(['.', ',', ';']);
+            let plain = text.to_lowercase();
+            main |= MAIN.contains(&plain.as_str());
+            if NOTHING.contains(&plain.as_str()) || MAIN.contains(&plain.as_str()) {
+                return String::new();
+            }
+            let mut letters = text.chars();
+            let first = letters.next().into_iter().flat_map(char::to_uppercase);
+            shortened(&first.chain(letters).collect::<String>(), LONGEST_STANDING)
+        };
+        let (role, mut tie) = (clean(self.role), clean(self.tie));
+        if tie.to_lowercase() == role.to_lowercase() {
+            tie.clear();
+        }
+        Self { main, role, tie }
+    }
+}
+
+/// The standing of somebody according to the last notes that tell it, from the first to the
+/// last chapter that the reader has read.
+pub fn standing<'a>(
+    earlier: impl DoubleEndedIterator<Item = &'a Cast>,
+    name: &str,
+    mut known: Standing,
+) -> Standing {
+    for cast in earlier.rev() {
+        if known.is_whole() {
+            break;
+        }
+        if let Some(told) = told(cast.scenes.iter(), name) {
+            known.complete(told);
+        }
+    }
+    known
+}
+
+/// What the last of these scenes says. Each repeats what those before it said.
+fn told<'a>(
+    scenes: impl DoubleEndedIterator<Item = &'a Scene>,
+    name: &str,
+) -> Option<&'a Standing> {
+    let mut people = scenes.rev().flat_map(|scene| &scene.present);
+    people.find(|one| same_name(&one.name, name)).map(|one| &one.standing)
+}
+
+fn same_name(a: &str, b: &str) -> bool {
+    a == b || a.to_lowercase() == b.to_lowercase()
 }
 
 impl Cast {
@@ -51,17 +161,27 @@ impl Cast {
     pub fn new(content: &str, scenes: Vec<Scene>) -> Result<Self> {
         let clean = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
         let mut kept = Vec::new();
+        let mut known: Vec<(String, Standing)> = Vec::new();
         let mut from = 0;
         for (index, mut scene) in scenes.into_iter().take(MOST_SCENES).enumerate() {
             scene.start = scene.start.trim().to_owned();
+            for one in &mut scene.present {
+                one.name = clean(&one.name);
+                one.why = shortened(&clean(&one.why), LONGEST_REASON);
+                // It is asked once, then only when it changes.
+                one.standing = std::mem::take(&mut one.standing).cleaned();
+                match known.iter_mut().find(|(name, _)| same_name(name, &one.name)) {
+                    Some((_, standing)) => {
+                        one.standing.complete(standing);
+                        standing.clone_from(&one.standing);
+                    }
+                    None => known.push((one.name.clone(), one.standing.clone())),
+                }
+            }
             // The first one begins with the chapter, however it was quoted.
             if index > 0 {
                 let Some(at) = found_after(content, &scene.start, from) else { continue };
                 from = at;
-            }
-            for one in &mut scene.present {
-                one.name = clean(&one.name);
-                one.why = shortened(&clean(&one.why), LONGEST_REASON);
             }
             scene.present.retain(|one| !one.name.is_empty());
             kept.push(scene);
@@ -69,7 +189,7 @@ impl Cast {
         if kept.iter().all(|scene| scene.present.is_empty()) {
             return Err(Error::Invalid("nobody is in these scenes".into()));
         }
-        Ok(Self { read: content.len(), scenes: kept })
+        Ok(Self { read: content.len(), scenes: kept, ranked: true })
     }
 
     /// Scenes with the part of the chapter they take, as far as they can still be found.
@@ -107,6 +227,8 @@ pub struct Present {
     pub entry: Option<ContextId>,
     /// Why they are here, or nothing when no notes tell it.
     pub why: Option<String>,
+    /// Who they are in the story, as far as this chapter has told.
+    pub standing: Standing,
     /// The sentence that names them.
     pub excerpt: Option<String>,
     /// Named by the text while the notes do not count them among those who are there.
@@ -128,17 +250,15 @@ pub fn present(
     let mut named = mentions(text, &names);
     let mut found: Vec<(Present, usize)> = Vec::new();
     let explained = cast.filter(|cast| cast.explains(content, seen));
-    for (range, scene) in explained.map(|cast| cast.placed(content)).unwrap_or_default() {
+    let placed = explained.map(|cast| cast.placed(content)).unwrap_or_default();
+    for (range, scene) in &placed {
         // A few words of a scene at the edge of the screen are not worth its whole cast.
         let shared = range.end.min(seen.end).saturating_sub(range.start.max(seen.start));
         if shared == 0 || (shared < 80 && shared * 3 < seen.len()) {
             continue;
         }
         for one in &scene.present {
-            let known = characters
-                .iter()
-                .position(|entry| find_by_name(std::slice::from_ref(entry), &one.name).is_some())
-                .or_else(|| mentions(&one.name, &names).iter().position(Option::is_some));
+            let known = recognised(&one.name, &names);
             let name = known.map_or(one.name.as_str(), |index| names[index]);
             if found.iter().any(|(other, _)| other.name == name) {
                 continue;
@@ -148,6 +268,7 @@ pub fn present(
                 name: name.to_owned(),
                 entry: known.map(|index| characters[index].id.clone()),
                 why: Some(one.why.clone()).filter(|why| !why.is_empty()),
+                standing: one.standing.clone(),
                 excerpt: at.map(|at| sentence(content, seen.start + at)),
                 only_named: false,
             };
@@ -161,7 +282,11 @@ pub fn present(
         if found.iter().any(|(other, _)| other.name == names[index]) {
             continue;
         }
+        let read = placed.iter().filter(|(range, _)| range.start < seen.end);
         let someone = Present {
+            standing: told(read.map(|(_, scene)| *scene), names[index])
+                .cloned()
+                .unwrap_or_default(),
             name: names[index].to_owned(),
             entry: Some(characters[index].id.clone()),
             why: None,
@@ -172,6 +297,23 @@ pub fn present(
     }
     found.sort_by_key(|(_, rank)| *rank);
     found.into_iter().map(|(someone, _)| someone).collect()
+}
+
+/// Which of these people somebody called by a name is: "Ada" and "Captain Kerr" are Ada Kerr,
+/// but "Ada's mother" is somebody else.
+pub fn recognised(name: &str, names: &[&str]) -> Option<usize> {
+    const OTHERS: [&str; 5] = ["and", "et", "de", "du", "des"];
+    if let Some(index) = names.iter().position(|other| same_name(other, name.trim())) {
+        return Some(index);
+    }
+    let index = mentions(name, names).iter().position(Option::is_some)?;
+    let whole = words(names[index]);
+    let belongs = |word: &str| {
+        let plain = word.to_lowercase();
+        whole.iter().any(|(_, part)| same_name(part, word))
+            || (TITLES.contains(&plain.as_str()) && !OTHERS.contains(&plain.as_str()))
+    };
+    words(name).into_iter().all(|(_, word)| belongs(word)).then_some(index)
 }
 
 /// Words that go with a name without telling who it is.
@@ -377,8 +519,11 @@ mod tests {
     }
 
     fn scene(start: &str, present: &[(&str, &str)]) -> Scene {
-        let present =
-            present.iter().map(|(name, why)| Presence { name: (*name).into(), why: (*why).into() });
+        let present = present.iter().map(|(name, why)| Presence {
+            name: (*name).into(),
+            why: (*why).into(),
+            standing: Standing::default(),
+        });
         Scene { start: start.into(), present: present.collect() }
     }
 
@@ -399,6 +544,16 @@ mod tests {
         assert_eq!(found("The Kerrs, a Kerr."), [] as [usize; 0], "which one?");
         assert_eq!(found("Ada Kerr saw the keeper, and Will."), [0, 3, 4]);
         assert_eq!(found("L’été, Adam et l’Ada."), [0]);
+    }
+
+    #[test]
+    fn a_short_name_is_still_the_same_person() {
+        let names = ["Ada Kerr", "Old Marec", "Comte de Brou"];
+        let who = |name: &str| recognised(name, &names);
+        assert_eq!(["Ada", "ada kerr", "Captain Kerr", "The Ada"].map(who), [Some(0); 4]);
+        assert_eq!(["Marec", "Comte de Brou"].map(who), [Some(1), Some(2)]);
+        let others = ["Ada's mother", "Le père de Marec", "La mère d’Ada", "Ada and Tom", "Tom"];
+        assert_eq!(others.map(who), [None; 5]);
     }
 
     #[test]
@@ -447,6 +602,66 @@ mod tests {
         assert_eq!(names(&here), ["Ada Kerr", "The narrator"]);
         assert_eq!(here[0].why.as_deref(), Some("Brings the lamp"));
         assert_eq!(here[0].entry.as_ref(), Some(&entries[0].id));
+    }
+
+    fn standing_of(main: bool, role: &str, tie: &str) -> Standing {
+        Standing { main, role: role.into(), tie: tie.into() }
+    }
+
+    #[test]
+    fn standings_are_told_once_and_never_too_early() {
+        let entries = people(&["Ada", "Marec"]);
+        let parts = [
+            "Ada cooks for Marec. ",
+            "The door opens. Ada looks up. ",
+            "Night falls. Ada, Marec. ",
+        ];
+        let parts = parts.map(|part| part.repeat(8));
+        let text = parts.join("\n\n");
+        let with = |start: &str, people: Vec<(&str, Standing)>| Scene {
+            start: start.into(),
+            present: people
+                .into_iter()
+                .map(|(name, standing)| Presence { name: name.into(), why: "x".into(), standing })
+                .collect(),
+        };
+        let scenes = vec![
+            with(
+                "Ada cooks",
+                vec![
+                    ("Ada", standing_of(false, " chef of\nthe Blue Door. ", "Main character")),
+                    ("Marec", standing_of(false, "Waiter", "N/A")),
+                ],
+            ),
+            with("The door", vec![("ada", Standing::default())]),
+            with("Night falls.", vec![("Marec", standing_of(false, "", "Ada's father"))]),
+        ];
+        let cast = Cast::new(&text, scenes).unwrap();
+        let ada = standing_of(true, "Chef of the Blue Door", "");
+        let second = parts[0].len() + 2;
+        let third = second + parts[1].len() + 2;
+        let first = present(&entries, Some(&cast), &text, &(0..second - 2));
+        assert_eq!((names(&first), &first[0].standing), (vec!["Ada", "Marec"], &ada));
+        assert_eq!(first[1].standing, standing_of(false, "Waiter", ""), "not yet her father");
+        let next = present(&entries, Some(&cast), &text, &(second..third - 2));
+        assert_eq!((names(&next), &next[0].standing), (vec!["Ada"], &ada));
+        let last = present(&entries, Some(&cast), &text, &(third..text.len()));
+        assert_eq!(last[0].standing, standing_of(false, "Waiter", "Ada's father"));
+        assert!(last[1].only_named && last[1].standing == ada);
+
+        // The next chapter says what is new, the earlier ones the rest.
+        let newer = with("", vec![("Marec", standing_of(false, "Owner of the Blue Door", ""))]);
+        let newer = Cast::new("Later.", vec![newer]).unwrap();
+        let known = standing([&cast, &newer].into_iter(), "Marec", Standing::default());
+        assert_eq!(known, standing_of(false, "Owner of the Blue Door", "Ada's father"));
+        assert!(standing([&cast].into_iter(), "Tom", Standing::default()).is_empty());
+    }
+
+    #[test]
+    fn notes_of_earlier_versions_are_still_read() {
+        let old = r#"{"read":9,"scenes":[{"start":"","present":[{"name":"Ada","why":"Waits"}]}]}"#;
+        let cast: Cast = serde_json::from_str(old).unwrap();
+        assert!(!cast.ranked && cast.scenes[0].present[0].standing.is_empty());
     }
 
     #[test]

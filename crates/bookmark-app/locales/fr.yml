@@ -87,6 +87,7 @@ contents:
 cast:
   title: Qui est là
   named: Aussi mentionnés
+  main: Personnage principal
   empty: Personne à montrer ici
   empty_hint: "Les personnages des pages que vous lisez apparaissent ici. L’IA les retient en écrivant, et vous pouvez ajouter les vôtres à la mémoire de l’histoire."
   reading: Lecture du chapitre pour dire pourquoi ils sont là…
@@ -372,7 +373,7 @@ ai:
   portraits: Portraits des personnages
   portraits_hint: L’illustrateur choisi plus haut dessine chaque nouveau personnage, les vôtres comme ceux de l’IA. Chaque portrait coûte une image.
   cast: Dire pourquoi les personnages sont là
-  cast_hint: "Quand « Qui est là » est ouvert, l’auteur lit une fois le chapitre pour l’expliquer. Sinon, le panneau cite le texte."
+  cast_hint: "Quand « Qui est là » est ouvert, l’auteur lit une fois le chapitre pour l’expliquer, avec leur rôle et leur lien au personnage principal. Sinon, le panneau cite le texte."
   account: Compte OpenRouter
   key: Clé d’API
   key_hint: Conservée dans le gestionnaire d’identification de Windows et envoyée uniquement à OpenRouter.
@@ -522,7 +523,7 @@ tour:
   full: Deux pages d’un bord à l’autre, et rien d’autre. Amenez le pointeur en haut pour les boutons, en bas pour écrire à l’IA. F11 l’ouvre, Échap le quitte.
   edit: Cliquez pour écrire vous-même dans le livre, ou pour sélectionner un passage pour l’IA. Sans lui, la souris ne fait que tourner les pages.
   remarks: Les remarques d’un second lecteur sur vos chapitres. Acceptez ou refusez chacune. Il ne lit que si vous le demandez.
-  cast: Qui se trouve dans les pages que vous lisez, avec son portrait et la raison de sa présence. L’IA lit chaque chapitre une fois pour l’expliquer, seulement quand ce panneau est ouvert.
+  cast: Qui se trouve dans les pages que vous lisez, avec son portrait, son rôle, son lien au personnage principal et la raison de sa présence. L’IA lit chaque chapitre une fois pour l’expliquer, seulement quand ce panneau est ouvert.
   memory: Ce que l’IA retient de votre histoire. Vos personnages y ont leur portrait. Refaites-le, retirez-le ou ajoutez-en un. Il peut révéler l’intrigue, et demande donc avant de montrer quoi que ce soit.
   prompt_title: Votre demande
   prompt: Dites ce qui doit arriver et l’IA l’écrit dans le livre. En dessous, choisissez sa façon de travailler et son modèle.

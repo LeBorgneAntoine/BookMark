@@ -46,7 +46,7 @@ static STOPS: [Stop; 14] = [
     stop!("full", (0, 3, 0), Book, Fullscreen, "book.full", "tour.full"),
     stop!("edit", (0, 2, 1), Book, SquarePen, "book.edit", "tour.edit"),
     stop!("remarks", (0, 2, 3), Book, Glasses, "remarks.title", "tour.remarks"),
-    stop!("cast", (0, 3, 0), Book, Users, "cast.title", "tour.cast"),
+    stop!("cast", (0, 5, 0), Book, Users, "cast.title", "tour.cast"),
     stop!("context", (0, 3, 0), Book, PanelRight, "context.title", "tour.memory"),
     stop!("prompt", (0, 1, 0), Book, Feather, "tour.prompt_title", "tour.prompt"),
     stop!("files", (0, 4, 0), Book, Paperclip, "files.title", "tour.files"),
@@ -55,17 +55,21 @@ static STOPS: [Stop; 14] = [
     stop!("settings", (0, 4, 0), Anywhere, Settings, "settings.title", "tour.settings"),
 ];
 
-/// What came after `before`, or everything, among what can be shown.
+/// What came after `before` among what can be shown. Everything without it, or when nothing
+/// did: a tour that was asked for always has something to show.
 pub fn stops(before: Option<&Version>, has_book: bool) -> Vec<&'static Stop> {
     let here = |room| match room {
         Room::Library => !has_book,
         Room::Book => has_book,
         Room::Anywhere => true,
     };
-    STOPS
+    let shown: Vec<_> = STOPS.iter().filter(|stop| here(stop.room)).collect();
+    let new: Vec<_> = shown
         .iter()
-        .filter(|stop| here(stop.room) && before.is_none_or(|before| stop.since > *before))
-        .collect()
+        .copied()
+        .filter(|stop| before.is_some_and(|before| stop.since > *before))
+        .collect();
+    if new.is_empty() { shown } else { new }
 }
 
 #[cfg(test)]
@@ -99,7 +103,9 @@ mod tests {
         );
         assert_eq!(names(None, true).len(), STOPS.len() - 1);
         assert_eq!(names(None, false), ["new-book", "settings"]);
-        // Even without a book there is always something to show.
-        assert!(!names(Some(Version::new(0, 3, 0)), false).is_empty());
+        assert_eq!(names(Some(Version::new(0, 4, 0)), true), ["cast"]);
+        // Nothing new to show here, so everything.
+        assert_eq!(names(Some(Version::new(0, 4, 0)), false), names(None, false));
+        assert_eq!(names(Some(Version::new(99, 0, 0)), true), names(None, true));
     }
 }

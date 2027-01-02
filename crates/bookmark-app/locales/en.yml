@@ -87,6 +87,7 @@ contents:
 cast:
   title: Who is here
   named: Also mentioned
+  main: Main character
   empty: Nobody to show here
   empty_hint: "The characters of the pages you are reading appear here. The AI remembers them as it writes, and you can add your own to the story memory."
   reading: Reading the chapter to say why they are here…
@@ -372,7 +373,7 @@ ai:
   portraits: Portraits of the characters
   portraits_hint: The illustrator chosen above draws every new character, yours and the AI’s. Each portrait costs one picture.
   cast: Say why characters are here
-  cast_hint: "When “Who is here” is open, the writer reads the chapter once to explain it. Without it, the panel quotes the text."
+  cast_hint: "When “Who is here” is open, the writer reads the chapter once to explain it, and who they are to the main character. Without it, the panel quotes the text."
   account: OpenRouter account
   key: API key
   key_hint: Kept in the Windows credential manager and only ever sent to OpenRouter.
@@ -522,7 +523,7 @@ tour:
   full: Two pages from edge to edge, and nothing else. Move the pointer to the top for the buttons, to the bottom for the prompt. F11 opens it, Esc leaves it.
   edit: Click to write in the book yourself, or to select a passage for the AI. Without it, the mouse only turns pages.
   remarks: A second reader’s remarks on your chapters. Accept or refuse each one. It is off until you ask for it.
-  cast: Who is on the pages you are reading, with their portrait and why they are there. The writer reads each chapter once to explain it, only while this panel is open.
+  cast: Who is on the pages you are reading, with their portrait, their role, what they are to the main character and why they are there. The writer reads each chapter once to explain it, only while this panel is open.
   memory: What the AI remembers of your story. Your characters have their portrait here. Draw it again, remove it or add one. It may contain spoilers, so it asks before showing anything.
   prompt_title: Your request
   prompt: Say what should happen and the AI writes it into the book. Below, choose how it works and which model it uses.
